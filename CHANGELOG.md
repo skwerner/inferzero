@@ -125,6 +125,14 @@
   with ffmpeg, and the image had none: a request with an image (an opencode client and the 27B on a B60) failed with
   "ffmpeg missing" until it was installed in the container by hand.
 
+## 2026-11-26 (unreleased: in the next release): no `gdn_conv` spill on Alchemist cards
+
+- **A750 / A770 / A580** build the DeltaNet convolution kernel with 256 registers by default: its 128-register form
+  spilled 1,728 B per thread (1,536 with `-DCONV_UPD`) on driver 26.40. On an A750 the kernel's 512-token prompt time
+  fell 3.70 -> 2.78 ms and the spill warning went away; the generated logits are byte for byte the same. Generation
+  and the whole prompt move under 1 % (within noise). Other GPUs keep the old build; `ARC_CONV_GRF=128` restores it
+  anywhere. [before-after](docs/before-after.md).
+
 ## 2026-11-26 (2026.11.27.01): drafting verification keeps its old path for weights decoded per chunk on Xe-LPG
 
 - **Verification passes of more than 8 rows** (a DFlash2 block of 16) no longer take H8 for weights decoded per chunk on

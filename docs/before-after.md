@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-26, `gdn_conv` within 128 registers on Alchemist cards** (`zero/engine_load.h` build_kernels). On GPUs
+  with 8-lane sub-groups and their own memory (A750 / A770 / A580) the DeltaNet convolution now builds with 256
+  registers by default: the 128-register form spilled 1,728 B a thread (1,536 with `-DCONV_UPD`) on driver 26.40,
+  256 removes it. The laptop's Xe-LPG measured no gain from 256, so it keeps 128; `ARC_CONV_GRF=128` restores the
+  old build anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three runs
+  (the default just-in-time/H8 path, nothing else on the GPU): pp512 304.3 / 180.8 / 210.5 -> 300.0 / 180.5 /
+  207.1 ms (1,682 / 2,832 / 2,432 -> 1,707 / 2,836 / 2,472 tok/s), `gdn_conv` 3.70 -> 2.78 ms over 24 launches,
+  the prompt's GPU time 179.5 -> 178.4 ms, tg8 62.40 -> 63.27 tok/s (a single run: within noise). The spill warning
+  is gone. `--dump-logits` over the prompt and 8 generated tokens is byte for byte the same, as expected: the
+  register file changes no arithmetic. Other kernels and GPUs unchanged.
+
 - **2026-11-27, serverz warms up split models too** (`tools/server_load.h`, `zero/engine.h`; the user: "maybe we need
   to add warm up for all gpus", zchef2k's first request ~15 s on 2 x A770 with `--split layer`, #102).
   - **The change:**
