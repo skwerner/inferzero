@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-26, Q4_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8,
+  `zero/kernels/decode.cl` decode_w8_sl with `-DSL_REQUANT`). On GPUs with 8-lane sub-groups and their own memory
+  (A750 / A770 / A580) the requantized Q4_K types now use the same coalesced, local-memory staging as the min-free
+  types: one work-item stages a whole row's superblocks instead of loading each superblock on its own, then runs the
+  unchanged requant arithmetic on the staged bytes. The laptop's Xe-LPG keeps the old per-superblock kernel;
+  `ARC_W8_SLREQ=0` restores it anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, same binary with the switch
+  off and on, `--bench-pp 512 --n 8 --prof`, three runs (the default just-in-time/H8 path, nothing else on the GPU):
+  pp512 292.9 / 177.8 / 207.4 -> 290.5 / 166.1 / 196.6 ms (1,748 / 2,880 / 2,469 -> 1,763 / 3,083 / 2,605 tok/s),
+  the prompt's GPU time 179.0 -> 166.0 ms, `decode_w8` 58.06 -> 45.34 ms over 191 launches, `gdn_conv` unchanged at
+  2.78 ms. Generation after the prompt was 63.68 -> 62.66 tok/s (one run: within noise). `--dump-logits` over the
+  prompt and 8 generated tokens is byte for byte the same: staging changes only where the bytes are read, not their
+  values or the arithmetic. Other types and GPUs unchanged.
+
 - **2026-11-26, `gdn_conv` within 128 registers on Alchemist cards** (`zero/engine_load.h` build_kernels). On GPUs
   with 8-lane sub-groups and their own memory (A750 / A770 / A580) the DeltaNet convolution now builds with 256
   registers by default: the 128-register form spilled 1,728 B a thread (1,536 with `-DCONV_UPD`) on driver 26.40,

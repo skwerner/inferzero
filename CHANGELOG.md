@@ -125,6 +125,14 @@
   with ffmpeg, and the image had none: a request with an image (an opencode client and the 27B on a B60) failed with
   "ffmpeg missing" until it was installed in the container by hand.
 
+## 2026-11-26 (unreleased: in the next release): faster Q4_K weight decoding on Alchemist cards
+
+- **A750 / A770 / A580** decode requantized Q4_K weights with the staged-row kernel: whole rows of superblocks are
+  loaded cooperatively into local memory before the unchanged requant arithmetic runs on them. On an A750 the 512-token
+  prompt's `decode_w8` time fell 58.06 -> 45.34 ms and the GPU time 179.0 -> 166.0 ms, the logits byte for byte the
+  same. Generation after the prompt was unchanged within noise; other GPUs keep the per-superblock kernel and
+  `ARC_W8_SLREQ=0` restores it anywhere. [before-after](docs/before-after.md).
+
 ## 2026-11-26 (unreleased: in the next release): no `gdn_conv` spill on Alchemist cards
 
 - **A750 / A770 / A580** build the DeltaNet convolution kernel with 256 registers by default: its 128-register form
