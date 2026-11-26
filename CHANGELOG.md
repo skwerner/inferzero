@@ -125,6 +125,14 @@
   with ffmpeg, and the image had none: a request with an image (an opencode client and the 27B on a B60) failed with
   "ffmpeg missing" until it was installed in the container by hand.
 
+## 2026-11-26 (unreleased: in the next release): no `h8_weights` spill on Alchemist cards
+
+- **A750 / A770 / A580** flip the H8 rotation's own value by its sign bit instead of a select: the compiler keeps the
+  values in registers (8 -> 0 scratch messages in `h8r_weights`, 1,423 -> 1,676 instructions). On an A750 the kernel's
+  512-token prompt time fell 21.58 -> 20.90 ms and `h8_act` 2.99 -> 2.88 ms; the logits are byte for byte the same and
+  the whole prompt moved under 1 % (within noise). Other GPUs keep the old rotation; `ARC_H8_ROT_XOR=0` restores it
+  anywhere. [before-after](docs/before-after.md).
+
 ## 2026-11-26 (unreleased: in the next release): faster Q4_K weight decoding on Alchemist cards
 
 - **A750 / A770 / A580** decode requantized Q4_K weights with the staged-row kernel: whole rows of superblocks are

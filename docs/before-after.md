@@ -80,6 +80,19 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-26, no `h8_weights` spill on Alchemist cards** (`zero/kernels/rot.cl` rot_lanes,
+  `zero/engine_h8.h` h8r_kernel). The lane stage of the H8 rotation flipped its own value with a select, which made
+  ocloc 26.40 keep 8 scratch messages in `h8r_weights` on an A750. Flipping the value's sign bit with an XOR is the
+  same float and lets the compiler keep it in registers: 8 -> 0 scratch messages, 1,423 -> 1,676 instructions. On GPUs
+  with 8-lane sub-groups and their own memory (A750 / A770 / A580) this is now the default; the laptop keeps the
+  select, `ARC_H8_ROT_XOR=0` restores it anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, the same binary with
+  the switch off and on, `--bench-pp 512 --n 8 --prof`, three runs: pp512 290.6 / 164.8 / 194.5 -> 287.4 / 164.2 /
+  193.7 ms (1,762 / 3,107 / 2,633 -> 1,782 / 3,117 / 2,643 tok/s), `h8_weights` 21.58 -> 20.90 ms over 143 launches,
+  `h8_act` 2.99 -> 2.88 ms, the prompt's GPU time 165.7 -> 164.9 ms; generation after the prompt 63.28 -> 63.18 tok/s
+  (one run: within noise). The whole prompt moves under 1 %, within run-to-run noise; the per-kernel gain and the
+  removed spill are repeatable. `--dump-logits` over the prompt and 8 generated tokens is byte for byte the same:
+  negating by sign bit is the same operation as the select's `-v`. Other GPUs unchanged.
+
 - **2026-11-26, Q4_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8,
   `zero/kernels/decode.cl` decode_w8_sl with `-DSL_REQUANT`). On GPUs with 8-lane sub-groups and their own memory
   (A750 / A770 / A580) the requantized Q4_K types now use the same coalesced, local-memory staging as the min-free
