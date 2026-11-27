@@ -9,6 +9,10 @@
   restores it anywhere and `ARC_H8_FUSE=0` turns it off. Non-H8 64-row prompt chunks also fuse the raw decode into the
   GEMM on these cards (`ARC_W8_RG=0` restores the two kernels), with bit-identical logits.
   [before-after](docs/before-after.md).
+- **A750 / A770 / A580** keep the H8 decoder's work-group addresses behind the first barrier: the compiler no longer
+  spills 576 / 608 bytes per thread there (`ARC_ZE_KPROPS` now reports 0 bytes spilled, 64 bytes private). On an A750
+  `h8_decode` fell 40.16 -> 39.74 ms in three warm rounds and the prompt's GPU time 136.5 -> 135.9 ms; generation was
+  within noise. The logits of a 1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
 
 ## 2026-11-26 (unreleased: in the next release): Linux SYCL / Level Zero interop probe
 

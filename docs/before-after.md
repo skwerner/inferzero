@@ -80,6 +80,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-27, h8r_decode no longer spills its work-group addresses on an A750** (`zero/kernels/decode.cl` H8RDEC).
+  IGC hoisted the local-memory addresses for the scale pass above the first barrier and spilled them: 576 (Q4_K) or
+  608 (Q5_K) bytes per thread. A volatile post-barrier value in the loop's start makes those addresses depend on a
+  load after the barrier. `ARC_ZE_KPROPS` now reports 0 bytes spilled, 64 bytes private, for all four Q4_K / Q5_K
+  h8r_decode builds; the offline ISA has 4 scratch messages instead of 8. Measured on an Arc A750, Qwen3.5 4B
+  UD-Q4_K_XL, against the fused HEAD (a03d346), `--bench-pp 512 --n 8 --prof`, three warm rounds: `h8_decode`
+  40.16 / 40.11 / 40.19 -> 39.73 / 39.80 / 39.74 ms, pp512 run 1 142.7 / 141.3 / 144.3 -> 141.3 / 139.4 / 143.6 ms,
+  the prompt's GPU time 136.5 -> 135.9-136.0 ms. Generation stayed within noise. A 1,145-token text prompt plus 8
+  generated tokens gives byte-for-byte the same logits as HEAD. No switch; other paths unchanged.
+
 - **2026-11-27, Q4_K / Q5_K H8 prompt weights decoded and rotated in one kernel on Alchemist cards** (`zero/engine_h8.h`
   h8_dec_ok/h8r_kernel, `zero/kernels/decode.cl` H8RDEC). The requantized types used to run `decode_w8` and
   `h8r_weights` as two passes: their requantization repeated inside H8RDEC differed by about 2 values in a million on
