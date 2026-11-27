@@ -90,7 +90,19 @@ That property is what every speed change is held to:
   the prompt's GPU time 136.5 -> 135.9-136.0 ms. Generation stayed within noise. A 1,145-token text prompt plus 8
   generated tokens gives byte-for-byte the same logits as HEAD. No switch; other paths unchanged.
 
-- **2026-11-27, Q4_K / Q5_K H8 prompt weights decoded and rotated in one kernel on Alchemist cards** (`zero/engine_h8.h`
+- **2026-11-27, the DeltaNet recurrence's one-sweep form on by default on the A750** (`zero/kernels/ops.cl` gdn_recur
+  `-DGDN_FUSE2`, `zero/xe2/engine_xe2.h` xe2_gdn_fuse2, `zero/engine_load.h`). Token t's second state sweep and token
+  t + 1's first now run in one pass, with 8 sum chains in flight instead of 4; the same arithmetic, bit for bit. It was
+  opt-in; the default is now on Alchemist cards with 3,584 or fewer hardware threads (the A750 measured, the A580 by
+  its thread count), and off on the A770, B-series cards and iGPUs. `ARC_GDN_FUSE2=0` restores the old form anywhere.
+  Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three warm rounds of the rebuilt
+  binary with `ARC_GDN_FUSE2=0` / `1`: `gdn_recur` 19.94 / 19.93 / 19.95 -> 19.27 / 19.31 / 19.29 ms, the prompt's
+  GPU time 135.8 / 135.7 / 135.7 -> 135.0 / 135.2 / 135.3 ms, warm pp512 run 2 161.3 / 161.3 / 160.9 -> 160.1 /
+  161.0 / 160.4 ms. Generation stayed within noise. A 1,145-token text prompt plus 8 generated tokens gives
+    byte-for-byte the same logits as HEAD (`80f5030`).
+
+- **2026-11-27, Q4_K / Q5_K H8 prompt weights decoded and rotated in one kernel on Alchemist cards**
+ (`zero/engine_h8.h`
   h8_dec_ok/h8r_kernel, `zero/kernels/decode.cl` H8RDEC). The requantized types used to run `decode_w8` and
   `h8r_weights` as two passes: their requantization repeated inside H8RDEC differed by about 2 values in a million on
   another card in 2026-11-14. The work-group now decodes all 32-blocks of its superblocks in parallel, derives the W8

@@ -13,6 +13,10 @@
   spills 576 / 608 bytes per thread there (`ARC_ZE_KPROPS` now reports 0 bytes spilled, 64 bytes private). On an A750
   `h8_decode` fell 40.16 -> 39.74 ms in three warm rounds and the prompt's GPU time 136.5 -> 135.9 ms; generation was
   within noise. The logits of a 1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
+- **A750 / A580** sweep the DeltaNet recurrence in one pass a token by default, as an opt-in already did: on the A750
+  `gdn_recur` fell 19.94 -> 19.29 ms and the prompt's GPU time 135.7 -> 135.2 ms; generation was within noise. The
+  A770 (more threads), B-series cards and iGPUs keep the old path. `ARC_GDN_FUSE2=0` restores it anywhere. The logits
+  of a 1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
 
 ## 2026-11-26 (unreleased: in the next release): Linux SYCL / Level Zero interop probe
 
