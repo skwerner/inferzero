@@ -80,6 +80,17 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-27, the big prompt GEMM's 4 x 4 shape on small Alchemist cards** (`zero/clrt.h` alchemist,
+  `zero/xe2/engine_xe2.h` xe2_small_alchemist, `zero/xe2/engine_xw.h` xw_big_cfg). The A770's 4 x 8 sub-group shape
+  costs more on an A750, whose `gemm_down` runs 96 times a prompt step: 4 x 4 is now the default on cards with 3,584 or
+  fewer hardware threads (the A750 measured, the A580 by its thread count); the A770, B-series cards and iGPUs keep
+  their shapes. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. Measured on an Arc A750, Qwen3.5 4B
+  UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three warm rounds of the rebuilt binary with `ARC_GEMM_XW_SLM_WG=4,8` /
+  unset: `gemm_down` 12.81 / 12.81 / 12.80 -> 12.08 / 12.08 / 12.07 ms, the prompt's GPU time 135.1 / 135.2 / 135.1
+  -> 133.7 / 133.9 / 133.9 ms, warm pp512 run 2 159.9 / 160.6 / 160.6 -> 159.1 / 160.0 / 157.3 ms. Generation stayed
+  within noise. The start checks reported no fallback. A 1,145-token text prompt plus 8 generated tokens gives
+  byte-for-byte the same logits as HEAD (`e345b26`).
+
 - **2026-11-27, h8r_decode no longer spills its work-group addresses on an A750** (`zero/kernels/decode.cl` H8RDEC).
   IGC hoisted the local-memory addresses for the scale pass above the first barrier and spilled them: 576 (Q4_K) or
   608 (Q5_K) bytes per thread. A volatile post-barrier value in the loop's start makes those addresses depend on a
@@ -99,7 +110,7 @@ That property is what every speed change is held to:
   binary with `ARC_GDN_FUSE2=0` / `1`: `gdn_recur` 19.94 / 19.93 / 19.95 -> 19.27 / 19.31 / 19.29 ms, the prompt's
   GPU time 135.8 / 135.7 / 135.7 -> 135.0 / 135.2 / 135.3 ms, warm pp512 run 2 161.3 / 161.3 / 160.9 -> 160.1 /
   161.0 / 160.4 ms. Generation stayed within noise. A 1,145-token text prompt plus 8 generated tokens gives
-    byte-for-byte the same logits as HEAD (`80f5030`).
+  byte-for-byte the same logits as HEAD (`80f5030`).
 
 - **2026-11-27, Q4_K / Q5_K H8 prompt weights decoded and rotated in one kernel on Alchemist cards**
  (`zero/engine_h8.h`

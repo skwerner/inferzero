@@ -650,6 +650,10 @@ inline bool xe_lpg() {
   const uint32_t id = pci_device_id();
   return id >= 0x7D00 && id <= 0x7DFF;
 }
+inline bool alchemist() {
+  const uint32_t id = pci_device_id();
+  return id >= 0x56A0 && id <= 0x56AF;
+}
 // this thread's GPU's hardware threads (EUs x threads per EU: a Pro B70 2,048, a B60 1,280); 0 if not known
 inline uint32_t hw_threads() {
   Dev& d = D();

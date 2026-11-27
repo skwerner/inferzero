@@ -17,6 +17,10 @@
   `gdn_recur` fell 19.94 -> 19.29 ms and the prompt's GPU time 135.7 -> 135.2 ms; generation was within noise. The
   A770 (more threads), B-series cards and iGPUs keep the old path. `ARC_GDN_FUSE2=0` restores it anywhere. The logits
   of a 1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
+- **A750 / A580** use the big prompt GEMM's 4 x 4 sub-group shape instead of the A770's 4 x 8: on the A750 `gemm_down`
+  fell 12.81 -> 12.08 ms and the prompt's GPU time 135.1 -> 133.9 ms; generation was within noise. The A770, B-series
+  cards and iGPUs keep their shapes. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. The logits of a
+  1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
 
 ## 2026-11-26 (unreleased: in the next release): Linux SYCL / Level Zero interop probe
 
