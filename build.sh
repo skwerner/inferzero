@@ -45,6 +45,13 @@ for t in "${targets[@]}"; do
   "$CXX" "${FLAGS[@]}" "${SRC[$t]}" -o "bin/$t" "${LIBS[@]}" ${LDFLAGS:-} &
   pids+=($!)
 done
+if [ "${INFERZERO_SYCL:-0}" = 1 ]; then
+  ICPX="${ICPX:-icpx}"
+  command -v "$ICPX" >/dev/null || { echo "build.sh: $ICPX not found (source /opt/intel/oneapi/setvars.sh)" >&2; exit 1; }
+  echo "build.sh: libsycl_kernels.so"
+  "$ICPX" -fsycl -O2 -fPIC -shared -o bin/libsycl_kernels.so zero/sycl_kernels.cpp -lze_loader &
+  pids+=($!)
+fi
 fail=0
 for p in "${pids[@]}"; do wait "$p" || fail=1; done
 [ $fail -eq 0 ] || { echo "build.sh: a build failed" >&2; exit 1; }

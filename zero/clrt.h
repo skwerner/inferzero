@@ -25,6 +25,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 typedef int32_t cl_int;
 typedef uint32_t cl_uint;
@@ -315,6 +318,47 @@ inline void flush(Dev& d) {
 // d's immediate list, for a command that is not a kernel: what was recorded goes first
 inline ze_command_list_handle_t imm(Dev& d) { flush(d); return d.cl; }
 inline ze_command_list_handle_t imm() { return imm(D()); }
+#ifndef _WIN32
+inline void* sycl_lib = nullptr;
+using SyclInitFn = int (*)(void*, void*, void*);
+using SyclConvFn = void (*)(const float*, float*, int, int, size_t, size_t);
+using SyclGdnFn = void (*)(const float*, float*, const float*, int, int, int, float, float*, int);
+inline SyclInitFn sycl_init_fn = nullptr;
+inline SyclConvFn sycl_conv_fn = nullptr;
+inline SyclGdnFn sycl_gdn_fn = nullptr;
+inline bool sycl_ready() {
+  static bool tried = false, ok = false;
+  if (tried) return ok;
+  tried = true;
+  const char* on = getenv("ARC_SYCL");
+  if (!on || !atoi(on)) return false;
+  const char* env = getenv("ARC_SYCL_LIB");
+  const std::string path = env ? env : "./bin/libsycl_kernels.so";
+  sycl_lib = dlopen(path.c_str(), RTLD_NOW);
+  if (!sycl_lib) return false;
+  sycl_init_fn = (SyclInitFn)dlsym(sycl_lib, "iz_sycl_init");
+  sycl_conv_fn = (SyclConvFn)dlsym(sycl_lib, "iz_sycl_conv_state_update");
+  sycl_gdn_fn = (SyclGdnFn)dlsym(sycl_lib, "iz_sycl_gdn_conv");
+  if (!sycl_init_fn || !sycl_conv_fn) return false;
+  ok = sycl_init_fn(C(), D().dev, imm()) != 0;
+  return ok;
+}
+inline bool sycl_conv_state_update(const float* qkv, float* cstate, int C, int m, size_t gx, size_t lx) {
+  const char* en = getenv("ARC_SYCL_CONV");
+  if (en && !atoi(en)) return false;
+  if (!sycl_ready()) return false;
+  sycl_conv_fn(qkv, cstate, C, m, gx, lx);
+  return true;
+}
+inline bool sycl_gdn_conv(const float* qkv, float* cstate, const float* cw, int C, int nqk, int M,
+                          float eps, float* out, int update) {
+  const char* en = getenv("ARC_SYCL_GDN");
+  if (en && !atoi(en)) return false;
+  if (!sycl_ready()) return false;
+  sycl_gdn_fn(qkv, cstate, cw, C, nqk, M, eps, out, update);
+  return true;
+}
+#endif
 // the list to record d's next kernel into: a free one of the pool (64 lists; one whose earlier recording has not run
 // yet is waited for, which only happens when the GPU is 64 lists behind)
 inline void sync();

@@ -1717,6 +1717,24 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
     // (ARC_H8=1, zero/engine_h8.h; the 140T preset: H8 only where it takes the GEMM, p140_take)
     const bool pt = p140_take(w, Mp);
     if (h8_takes(w, Mp)) return h8_matmul(name, w, Mp, C, ldc, c_off, a, act32);  // (the same test as layer_ffn's, engine_h8.h)
+    int M = Mp, N = w.N, K = w.K;
+    static const int sk_sb = getenv("ARC_GEMM_SPLIT") ? std::clamp(atoi(getenv("ARC_GEMM_SPLIT")), 0, 4096) : 17;
+    const int nsb = K / 256, splits = a != 2 && K > 8192 && sk_sb > 0 ? (nsb + sk_sb - 1) / sk_sb : 1;
+    static const int w8rg_env = getenv("ARC_W8_RG") ? atoi(getenv("ARC_W8_RG")) : -1;
+    const bool w8rg = (w8rg_env == 1 || (w8rg_env < 0 && !zrt::integrated() && cl_.sg8)) && !w.wq && Mp > 8 &&
+                      (w.type == GGML_Q4_K || w.type == GGML_Q5_K) && !w.w8_mins && !x16_ &&
+                      Mp % 16 == 0 && N % 16 == 0;
+    if (w8rg) {
+      cl_kernel rk = w8_rg_kernel(w.type, act32);
+      size_t rg[2] = {(size_t)(N / 16), (size_t)(Mp / 16)}, lg[2] = {16, 1};
+      const std::string rn = std::string(name) + "/w8rg";
+      for (int sp = 0; sp < splits; ++sp) {
+        int s0 = nsb * sp / splits, s1 = nsb * (sp + 1) / splits, ac = sp == 0 ? a : 1;
+        set_args(rk, 0, w.raw, N, K, tabs_, aq_, asc_, C, M, ldc, c_off, ac, s0, s1);
+        run(rn.c_str(), rk, 2, rg, lg);
+      }
+      return;
+    }
     cl_mem wq = w.wq, wh = w.wh;
     if (!wq) {
       wq = stage_q_[w.role];
@@ -1735,7 +1753,6 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
     const int cg = pt ? 2 : p140_ ? 1 : xe2_cg_for(w.N);
     cl_kernel k = pt ? gemm_kernel(w.gemm_qtype, act32, 1, 2, 32, 1)
                      : p140_ ? gemm_kernel(w.gemm_qtype, act32, 0, 1, 16, 0) : gemm_kernel(w.gemm_qtype, act32, -1, cg);
-    int M = Mp, N = w.N, K = w.K;
     // Long reductions are split into ~17-superblock pieces (the activation slab of a token-row group then stays in
     // L3); later pieces accumulate into C. Token rows are swept together per weight slice (rgroup).
     static const int rg_env = getenv("ARC_GEMM_RG") ? std::max(1, atoi(getenv("ARC_GEMM_RG"))) : 4;
@@ -1748,10 +1765,9 @@ __kernel void rd_strip(__global const uint* p, __global uint* out, int per_item)
     // (ARC_GEMM_SPLIT: superblocks per split-K piece, default 17; 0: no split-K. Not bit-identical to one pass: the
     //  pieces' float sums are added in another order. 27B, 600-token prompt + 8 tokens, against ARC_GEMM_SPLIT=0:
     //  KL mean 0.00067, max 0.0017, the same greedy tokens (laptop, 2026-11-12, audit "needs a GPU" #1))
-    static const int sk_sb = getenv("ARC_GEMM_SPLIT") ? std::clamp(atoi(getenv("ARC_GEMM_SPLIT")), 0, 4096) : 17;  // (clamped: no overflow of the piece count)
     // (the fused SwiGLU needs the whole sum in one piece: silu(gate) * (u1 + u2), not silu(gate) * u1 + u2; no model
     //  fuses it over rows longer than 8192 yet)
-    const int nsb = K / 256, splits = a != 2 && K > 8192 && sk_sb > 0 ? (nsb + sk_sb - 1) / sk_sb : 1, rgroup = rg_env;
+    const int rgroup = rg_env;
     int wgy = 1;
     while (wgy < wgy_max && (Mp / tm) % (wgy * 2) == 0) wgy *= 2;
     size_t gws[2] = {(size_t)N * (Mp / tm / wgy), (size_t)wgy}, lws[2] = {16 * (size_t)cg, (size_t)wgy};

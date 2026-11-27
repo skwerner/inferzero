@@ -80,6 +80,37 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-27, Q4_K / Q5_K H8 prompt weights decoded and rotated in one kernel on Alchemist cards** (`zero/engine_h8.h`
+  h8_dec_ok/h8r_kernel, `zero/kernels/decode.cl` H8RDEC). The requantized types used to run `decode_w8` and
+  `h8r_weights` as two passes: their requantization repeated inside H8RDEC differed by about 2 values in a million on
+  another card in 2026-11-14. The work-group now decodes all 32-blocks of its superblocks in parallel, derives the W8
+  scales, requantizes in parallel, and rotates in the same launch. On GPUs with 8-lane sub-groups and their own memory
+  (A750 / A770 / A580) this is the default; `ARC_H8_FUSE=1` restores the old two-pass form, `=0` turns H8 off for
+  these types. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, against `origin/main` (01617e2) after the rebase,
+  `--bench-pp 512 --n 8 --prof`, medians of three alternating warm rounds (the cold first run, 286-304 ms, is JIT and
+  load bound): pp512 run 1 172.8 -> 141.3 ms (2,963 -> 3,625 tok/s), run 2 201.9 -> 161.3 ms (2,536 -> 3,174 tok/s),
+  the prompt's GPU time 173.8 -> 136.2 ms, `decode_w8` 52.48 + `h8_weights` 21.62 + `h8_decode` 5.33 ->
+  `h8_decode` 40.00 + `decode_w8` 2.75 ms, `gdn_conv` 3.72 -> 2.77 ms, `h8_act` 2.96 -> 2.87 ms, tg8 125.5 ->
+  124.7 ms (63.75 -> 64.15 tok/s). A 1,145-token text prompt plus 8 generated tokens gives byte-for-byte the same
+  logits as `origin/main`; `ARC_H8_FUSE=1` keeps the old two-pass form, also bit-identical. iGPUs and other cards keep
+  that form too.
+
+- **2026-11-27, fused raw decode + GEMM for non-H8 prompt chunks on Alchemist cards** (`zero/kernels/decode_moe.cl`
+  W8_RG, `zero/engine_setup.h` w8_rg_kernel, `zero/engine.h` matmul1). Prompt chunks over 8 rows that do not take H8
+  now decode Q4_K / Q5_K straight into the GEMM's dot products, with the same split-K and SwiGLU epilogue, instead of
+  writing and reading back a W8 copy. On an Arc A750 this applies to the 64-row chunks after the H8 part of a prompt;
+  `ARC_W8_RG=0` restores the separate kernels. A standalone 16M-item microbench on the A750 under `bench/gpu_guard.sh`
+  took 4.882 + 2.845 = 7.726 ms for decode + GEMM against 2.161 ms fused (3.58x), with 0 of 8,192 wrong values. The
+  profiled 512-token forward takes H8 and is unchanged by this switch; the 1,145-token prompt plus 8 generated tokens
+  gives byte-for-byte the same logits with `ARC_W8_RG=0` and `=1`. Other GPUs unchanged.
+
+- **2026-11-26, Linux SYCL / Level Zero interop probe, not an enabled kernel** (`zero/sycl_kernels.cpp`, `zero/clrt.h`).
+  The engine's Level Zero device, context and immediate command list can be wrapped in a SYCL queue; a standalone ESIMD
+  probe and a standalone `conv_state_update` probe pass on an A750. The first engine port of `conv_state_update` was
+  tried behind `ARC_SYCL=1` on Qwen3.5 4B UD-Q4_K_XL and rejected: `--dump-logits` over the prompt and 8 generated
+  tokens differs from the OpenCL C path, worst KL 2.56 at row 4, far above the 0.015 limit. No speed result is claimed
+  and the engine dispatch stays with the original kernel; every default path is unchanged.
+
 - **2026-11-26, Q5_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8). The
   staged row decoder now covers the requantized Q5_K types as well as Q4_K; Q2_K keeps the old path, and so does every
   GPU without 8-lane sub-groups and its own memory. `ARC_W8_SLREQ=0` turns the staged path off anywhere,

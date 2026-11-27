@@ -16,6 +16,16 @@ and since 2026-11-18 Docker and Kubernetes files (`docker/`, not tested yet).
   the JSON / HTTP parsing, the samplers, the document readers (DOCX / XLSX / PPTX / PDF text), Whisper and Qwen3-ASR,
   the metrics and the log, none of them depend on Windows.
 
+## SYCL / Level Zero interop probe (Linux, 2026-11-26)
+
+The engine keeps its Level Zero context, device, memory and in-order immediate list. `zero/sycl_kernels.cpp` wraps
+those native handles in a SYCL device, context and queue. Source `/opt/intel/oneapi/setvars.sh` (the SYCL runtime needs
+its adapter and UMF paths), then build the probe with `INFERZERO_SYCL=1 ./build.sh runz serverz`; `ARC_SYCL_LIB` can
+name the shared object otherwise loaded from `./bin/libsycl_kernels.so`. The interop and a standalone ESIMD probe run
+on an A750. The first engine kernel port, `conv_state_update`, was tried behind `ARC_SYCL=1`, but its `--dump-logits`
+differs from the OpenCL C path (worst KL 2.56 over a prompt plus 8 tokens), so it is not enabled. Engine calls stay on
+the original kernels, and a missing library or failed init changes nothing.
+
 ## What is Windows-only today (measured with a search of the sources)
 
 | Part | Where | On Linux |

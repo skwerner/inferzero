@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-27 (unreleased: in the next release): Q4_K / Q5_K prompt weights decoded and rotated in one kernel on Alchemist cards
+
+- **A750 / A770 / A580** decode and rotate requantized Q4_K / Q5_K H8 prompt weights in one launch. Against
+  `origin/main` on an A750 the 512-token prompt's GPU time fell 173.8 -> 136.2 ms, the warm pp512 medians 172.8 ->
+  141.3 and 201.9 -> 161.3 ms (2,963 -> 3,625 and 2,536 -> 3,174 tok/s), and generation was within noise. The logits
+  of a 1,145-token prompt plus 8 tokens are byte for byte the same. Other GPUs keep the two-pass form; `ARC_H8_FUSE=1`
+  restores it anywhere and `ARC_H8_FUSE=0` turns it off. Non-H8 64-row prompt chunks also fuse the raw decode into the
+  GEMM on these cards (`ARC_W8_RG=0` restores the two kernels), with bit-identical logits.
+  [before-after](docs/before-after.md).
+
+## 2026-11-26 (unreleased: in the next release): Linux SYCL / Level Zero interop probe
+
+- **Linux**: `zero/sycl_kernels.cpp` wraps the engine's native Level Zero context, device and immediate list in a SYCL
+  queue. The interop builds after `source /opt/intel/oneapi/setvars.sh` and `INFERZERO_SYCL=1 ./build.sh ...`, and a small
+  standalone probe runs ESIMD work on an A750. The first engine kernel port, `conv_state_update`, is **not enabled**: its
+  `--dump-logits` differs from the OpenCL C path (worst KL 2.56 over a prompt plus 8 tokens), so it fails the accuracy
+  rule. The engine keeps using the original kernel; no runtime switch changes behavior. [before-after](docs/before-after.md),
+  [Linux port](docs/linux-port.md#optional-sycl-kernels-linux-2026-11-26).
+
 ## 2026-11-27 (2026.11.27.04): API only for use behind a reverse proxy
 
 - **`serverz --no-webui`** (or `INFERZERO_NO_WEBUI=1`) **serves only the OpenAI-compatible API**: `/v1/chat/completions`,

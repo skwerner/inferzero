@@ -191,15 +191,16 @@
   // H8R straight from a staged weight's raw rows (kernels/decode.cl h8r_decode): decode_w8 + h8r_weights in one pass,
   // the W8 copy neither written nor read again (a B60's 27B 4K prompt: decode_w8 189 ms + h8_weights 372 ms). The
   // same values bit for bit; for the types decode_w8 stores without requantizing and with int8 scales, rotation
-  // blocks of 512 / 1024, once the column scales are known (the first decode keeps the two passes). ARC_H8_FUSE=0: off.
+  // blocks of 512 / 1024, once the column scales are known. Requantized Q4_K / Q5_K join it on Alchemist cards
+  // (ARC_H8_FUSE=2, the default there); ARC_H8_FUSE=1 keeps the old two-pass form, =0 turns the fusion off.
   bool h8_dec_ok(const GpuWeight& w) const {
-    static const bool on = !getenv("ARC_H8_FUSE") || atoi(getenv("ARC_H8_FUSE")) != 0;
-    // (since 2026-11-14 the per-32 float types too (W8 variant 4, the Q8_0 form, gemm_qtype 8: Q8_0, Q4_0, IQ4_NL, Q2_0,
-    //  MXFP4), B60 prefill plan 13.3; the requantized ones (Q2_K / Q4_K / Q5_K) keep the two passes, kernels/decode.cl
-    //  H8RDEC says why; ARC_H8_FUSE=1: only the types of before)
-    static const bool old_set = getenv("ARC_H8_FUSE") && atoi(getenv("ARC_H8_FUSE")) == 1;
-    const bool type_ok = !w8_requant(w.type) &&
-                         ((w.gemm_qtype >= 100 && w.gemm_qtype <= 103) || (!old_set && w.gemm_qtype == GGML_Q8_0 && w8_variant(w.type) == 4));
+    static const int fuse_env = getenv("ARC_H8_FUSE") ? atoi(getenv("ARC_H8_FUSE")) : -1;
+    const int fuse = fuse_env >= 0 ? fuse_env : (!zrt::integrated() && cl_.sg8 ? 2 : 1);
+    const bool on = fuse != 0;
+    const bool req_ok = fuse >= 2 && (w.type == GGML_Q4_K || w.type == GGML_Q5_K) && !w.w8_mins;
+    const bool old_set = fuse <= 1;
+    const bool type_ok = req_ok || (!w8_requant(w.type) &&
+                         ((w.gemm_qtype >= 100 && w.gemm_qtype <= 103) || (!old_set && w.gemm_qtype == GGML_Q8_0 && w8_variant(w.type) == 4)));
     return on && w.raw && type_ok && w.type != GGML_IQ1_M && w.type != GGML_IQ1_S && h8_block(w.K) >= 512 && w.N % 16 == 0;
   }
   void h8r_decode(const GpuWeight& w, cl_mem wq, cl_mem col, int packed = 0) {  // (packed: as h8_prepare's)
@@ -214,7 +215,7 @@
     }();
     const int hb = h8_block(w.K);
     // (tiled IQ3_S rows, ARC_IQ3S_TILE: -DIQ3T, never with H8D_PRIV, whose one-superblock copy cannot hold a pair)
-    const bool pv = priv && !w.iq3t;
+    const bool pv = priv && !w.iq3t && w.type != GGML_Q4_K && w.type != GGML_Q5_K;
     cl_kernel k = kernel("decode", h8_grf() + "-DH8RDEC" + (d ? " -DH8_D" : "") + (pv ? " -DH8D_PRIV" : "") + (w.iq3t ? " -DIQ3T" : "") +
                                        " -DH8DR=" + std::to_string(rb) + " -DQT=" +
                                        std::to_string(w.type) + " -DHB=" + std::to_string(hb) + " -DSRC=" +
