@@ -80,6 +80,16 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-11-26, Q5_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8). The
+  staged row decoder now covers the requantized Q5_K types as well as Q4_K; Q2_K keeps the old path, and so does every
+  GPU without 8-lane sub-groups and its own memory. `ARC_W8_SLREQ=0` turns the staged path off anywhere,
+  `ARC_W8_SLREQ=2` keeps it to Q4_K only. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, the same binary with
+  `ARC_W8_SLREQ=2` and the default, `--bench-pp 512 --n 8 --prof`, three runs: pp512 284.8 / 164.4 / 194.1 ->
+  279.9 / 166.4 / 190.0 ms (1,798 / 3,115 / 2,637 -> 1,829 / 3,077 / 2,695 tok/s), `decode_w8` 45.19 -> 42.69 ms
+  over 191 launches, the prompt's GPU time 165.3 -> 162.4 ms, tg8 63.02 -> 63.61 tok/s (one run: within noise).
+  `--dump-logits` over the prompt and 8 generated tokens is byte for byte the same: the staged bytes and their
+  arithmetic are unchanged. Other types and GPUs unchanged.
+
 - **2026-11-26, no `h8_weights` spill on Alchemist cards** (`zero/kernels/rot.cl` rot_lanes,
   `zero/engine_h8.h` h8r_kernel). The lane stage of the H8 rotation flipped its own value with a select, which made
   ocloc 26.40 keep 8 scratch messages in `h8r_weights` on an A750. Flipping the value's sign bit with an XOR is the

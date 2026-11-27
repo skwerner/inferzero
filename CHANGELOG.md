@@ -125,6 +125,13 @@
   with ffmpeg, and the image had none: a request with an image (an opencode client and the 27B on a B60) failed with
   "ffmpeg missing" until it was installed in the container by hand.
 
+## 2026-11-26 (unreleased: in the next release): staged Q5_K weight decoding on Alchemist cards
+
+- **A750 / A770 / A580** decode requantized Q5_K weights with the staged-row kernel already used for Q4_K. On an A750
+  the 512-token prompt's `decode_w8` time fell 45.19 -> 42.69 ms and the GPU time 165.3 -> 162.4 ms; the logits are byte
+  for byte the same. Q2_K and other GPUs keep the old path. `ARC_W8_SLREQ=0` restores it anywhere, `=2` keeps the
+  staged path to Q4_K only. [before-after](docs/before-after.md).
+
 ## 2026-11-26 (unreleased: in the next release): no `h8_weights` spill on Alchemist cards
 
 - **A750 / A770 / A580** flip the H8 rotation's own value by its sign bit instead of a select: the compiler keeps the
