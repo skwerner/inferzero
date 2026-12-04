@@ -29,7 +29,12 @@
     if (getenv("ARC_CT")) conv_ct_ = std::max(1, atoi(getenv("ARC_CT")));
     {
       const char* g = getenv("ARC_CONV_GRF");
-      const bool big = g != nullptr && std::string(g) == "256";
+      // Alchemist's 8-lane sub-groups (A750 / A770 / A580): the 128-register form spills 1,728 B a thread
+      // (1,536 with -DCONV_UPD) on driver 26.40; 256 removes it and took an A750's 512-token gdn_conv from
+      // 3.70 to 2.78 ms, logits bit for bit. The laptop's Xe-LPG measured no gain from 256, so only the
+      // discrete 8-lane cards switch; ARC_CONV_GRF=128 keeps the old build anywhere.
+      const bool alchemist = !zrt::integrated() && cl_.sg8;
+      const bool big = g ? (std::string(g) == "256" || (std::string(g) != "128" && alchemist)) : alchemist;
       const std::string co = (big ? std::string("-cl-intel-256-GRF-per-thread ") : std::string()) + "-DCT=" +
                              std::to_string(conv_ct_);
       k_gdn_conv_ = kernel("ops", co, "gdn_conv");
