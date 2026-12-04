@@ -955,8 +955,9 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
     h8dd[sb][ib][0] = as_uint(d);
     h8dd[sb][ib][1] = as_uint(dmin);
   }
+  volatile int post = 0;
   barrier(CLK_LOCAL_MEM_FENCE);
-  for (int sb = get_local_id(0); sb < 16 * H8SB; sb += 256) {
+  for (int sb = get_local_id(0) + post; sb < 16 * H8SB; sb += 256) {
     float fs[16], fm[16], am[16], D = 0.0f;
 #pragma unroll
     for (int ib = 0; ib < 8; ++ib) {
