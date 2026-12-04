@@ -2104,7 +2104,7 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
     // Long reductions are split into ~17-superblock pieces (the activation slab of a token-row group then stays in
     // L3); later pieces accumulate into C. Token rows are swept together per weight slice (rgroup).
     static const int rg_env = getenv("ARC_GEMM_RG") ? std::max(1, atoi(getenv("ARC_GEMM_RG"))) : 4;
-    static const int wgy_max = getenv("ARC_GEMM_WGY") ? atoi(getenv("ARC_GEMM_WGY")) : 8;
+    static const int wgy_max = getenv("ARC_GEMM_WGY") ? atoi(getenv("ARC_GEMM_WGY")) : xe2_small_alchemist() ? 2 : 8;
     const int tm = pt ? 32 : p140_ ? 16 : gemm_tm();
     // (the grid covers whole 16-column groups and tm-token tiles: other shapes would leave rows or columns out)
     if (Mp % tm || N % 16 || K % 256)
