@@ -572,6 +572,11 @@
   bool gemm_on_xmx(int qtype, int xmx = -1) const {
     return (xmx < 0 ? xmx_ : xmx != 0) && (!cl_.sg8 || qtype >= 100);
   }
+  cl_kernel w8_rg_kernel(uint32_t type, bool act32) {
+    return kernel("decode", "-cl-intel-256-GRF-per-thread -DW8_RG -DQT=" + std::to_string(type) +
+                                (act32 ? " -DACT32" : ""),
+                  "w8_rg");
+  }
   // the mixture-of-experts prompt GEMM over slot tiles (gemm.cl MOE_TILES; W8 layouts 100..103, per-32 scales)
   // (situ: Inkling 2's up pass, gemm.cl -DMOE_SITU with the gate-up scales as the last argument, I1.7 step 4)
   // (8-lane GPUs, Alchemist and the 140T: gemm_x8.cl -DMOE_TILES with ARC_MOE_X8=1, where XMX is on and its tile

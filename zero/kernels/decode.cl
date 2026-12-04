@@ -869,12 +869,6 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 // scales (col) come from the first decode's h8r_colmax. Since 2026-11-14 also (B60 prefill plan 13.3):
 //  - the per-32 float types (Q8_0, Q4_0, IQ4_NL, Q2_0, MXFP4; -DSRC=8): decode32's block scale d and scale 1, so
 //    d * 1 * q - 0, the value h8r_load reads back (d * q);
-// The types decode_w8 requantizes (Q2_K / Q4_K / Q5_K) keep the two passes: their requantization repeated here gave ~2
-// values in a million 1 apart on the laptop (27B, 2026-11-14), the rounding of decode_w8_sb's division and multiply-adds
-// depending on the code around them under -cl-mad-enable.
-#if QT == Q2_K || QT == Q4_K || QT == Q5_K
-#error "H8RDEC: the requantized types keep decode_w8 + h8r_weights"
-#endif
 // grid (N / 16 * 256, K / HB / H8DR), local (256, 1): sub-group c = row (column) c of the group, lane l = values 64 l
 // .. + 63 of the rotation block (HB 1024: two 32-blocks of one superblock; HB 512: one).
 #define H8NV (HB / 16)  // values per lane: 64 (HB 1024) or 32 (512), whole 32-blocks
@@ -903,8 +897,17 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   __local uint tout[16 * H8TP];
 #define H8SB (HB / 256)
 #define H8RU (H8SB * BBP / 4)  // (uints of one row's superblocks; BBP is a multiple of 8)
+#if QT == Q4_K || QT == Q5_K
+  __local uint h8wv[16 * H8SB][8][8];
+  __local uint h8scm[16 * H8SB][8];
+  __local uint h8dd[16 * H8SB][8][2];
+  __local uint h8q[16 * H8SB][64];
+  __local float h8d[16 * H8SB];
+  __local uint h8s[16 * H8SB][4];
+#else
 #ifndef H8D_PRIV
   __local uint sraw[16 * H8RU];
+#endif
 #endif
   const int c = get_sub_group_id(), l = get_sub_group_local_id();
   const int g = get_group_id(0), nsb = K / 256, nb = K / HB;
@@ -936,6 +939,75 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   }
   const uchar* p = (const uchar*)sbu;
 #else
+#if QT == Q4_K || QT == Q5_K
+  // decode every 32-block of the work-group's superblocks in parallel, then derive the W8 scales and requantize each
+  // block in parallel too: one 32-block per lane instead of one whole superblock per lane
+  for (int i = get_local_id(0); i < 16 * H8SB * 8; i += 256) {
+    const int sb = i / 8, ib = i % 8, r = sb / H8SB;
+    const uchar* pp = (const uchar*)(raw + ((size_t)(g * 16 + r) * nsb + blk * H8SB + sb % H8SB) * BBP);
+    uint w[8];
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32(pp, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+    for (int k = 0; k < 8; ++k) h8wv[sb][ib][k] = w[k];
+    h8scm[sb][ib] = ((uint)(uchar)sc0) | ((uint)(uchar)sc1 << 8) | ((uint)(uchar)mn0 << 16) | ((uint)(uchar)mn1 << 24);
+    h8dd[sb][ib][0] = as_uint(d);
+    h8dd[sb][ib][1] = as_uint(dmin);
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int sb = get_local_id(0); sb < 16 * H8SB; sb += 256) {
+    float fs[16], fm[16], am[16], D = 0.0f;
+#pragma unroll
+    for (int ib = 0; ib < 8; ++ib) {
+      const uint m = h8scm[sb][ib];
+      const float d = as_float(h8dd[sb][ib][0]), dmin = as_float(h8dd[sb][ib][1]);
+      fs[2 * ib] = d * (int)(char)(uchar)(m & 0xFFu);
+      fs[2 * ib + 1] = d * (int)(char)(uchar)((m >> 8) & 0xFFu);
+      fm[2 * ib] = dmin * (float)(uchar)((m >> 16) & 0xFFu);
+      fm[2 * ib + 1] = dmin * (float)(uchar)((m >> 24) & 0xFFu);
+    }
+#pragma unroll
+    for (int h = 0; h < 16; ++h) {
+      am[h] = fmax(fabs(fm[h]), fabs(fs[h] * (QT == Q5_K ? 31.0f : 15.0f) - fm[h]));
+      D = fmax(D, am[h]);
+    }
+    D /= 127.0f * 127.0f;
+    uint scw[4] = {0, 0, 0, 0};
+#pragma unroll
+    for (int h = 0; h < 16; ++h) {
+      const int sq = D > 0.0f ? clamp((int)ceil(am[h] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+      scw[h / 4] |= (uint)sq << (8 * (h % 4));
+    }
+    h8d[sb] = D;
+#pragma unroll
+    for (int f = 0; f < 4; ++f) h8s[sb][f] = scw[f];
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for (int i = get_local_id(0); i < 16 * H8SB * 8; i += 256) {
+    const int sb = i / 8, ib = i % 8;
+    const float D = h8d[sb];
+    const uint m = h8scm[sb][ib], scw = h8s[sb][ib / 2];
+    const float d = as_float(h8dd[sb][ib][0]), dmin = as_float(h8dd[sb][ib][1]);
+    const float fs0 = d * (int)(char)(uchar)(m & 0xFFu), fs1 = d * (int)(char)(uchar)((m >> 8) & 0xFFu);
+    const float fm0 = dmin * (float)(uchar)((m >> 16) & 0xFFu), fm1 = dmin * (float)(uchar)((m >> 24) & 0xFFu);
+    const float st0 = D * (float)((scw >> (8 * ((2 * ib) % 4))) & 0xFFu);
+    const float st1 = D * (float)((scw >> (8 * ((2 * ib + 1) % 4))) & 0xFFu);
+    const float iv0 = st0 > 0.0f ? 1.0f / st0 : 0.0f, iv1 = st1 > 0.0f ? 1.0f / st1 : 0.0f;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+    const float fs = k < 4 ? fs0 : fs1, fm = k < 4 ? fm0 : fm1, inv = k < 4 ? iv0 : iv1;
+      uint o = 0;
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const float v = fs * (float)((h8wv[sb][ib][k] >> (8 * b)) & 0xFFu) - fm;
+        o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+      }
+      h8q[sb][8 * ib + k] = o;
+    }
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+#else
   // the work-group's 16 rows x HB / 256 superblocks, read once by its 256 lanes in row order (each row's bytes are
   // contiguous) into local memory; each lane decodes its 32-blocks from there (B60 prefill plan 13.3, 2026-11-14).
   // (a later block's loads come after the previous block's barrier before its stores: every lane is past its decode)
@@ -949,9 +1021,26 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
   barrier(CLK_LOCAL_MEM_FENCE);
   const uchar* p = (const uchar*)(sraw + c * H8RU) + (s - blk * H8SB) * BBP;
 #endif
+#endif
   float v[H8NV];
 #pragma unroll
   for (int h = 0; h < H8NV / 32; ++h) {
+#if QT == Q4_K || QT == Q5_K
+    const int sbi = c * H8SB + (s - blk * H8SB), ib = ib0 + h;
+    const float D = h8d[sbi];
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      const int hh = 2 * ib + (k < 4 ? 0 : 1);
+      const int sc = (h8s[sbi][hh / 4] >> (8 * (hh % 4))) & 0xFFu;
+      const float dq = D * (float)sc;
+      const uint qw = h8q[sbi][8 * ib + k];
+#pragma unroll
+      for (int b = 0; b < 4; ++b) {
+        const float x = dq * (float)(char)(qw >> (8 * b));
+        v[32 * h + 4 * k + b] = rot_sign(x, H8NV * l + 32 * h + 4 * k + b);
+      }
+    }
+#else
     uint w[8];
     int sc0, sc1, mn0, mn1;
     float d, dmin;
@@ -976,6 +1065,7 @@ __kernel void h8r_decode(__global const uchar* raw, int N, int K, __global const
         v[32 * h + 4 * k + b] = rot_sign(x, H8NV * l + 32 * h + 4 * k + b);
       }
     }
+#endif
   }
   rot_block(v);
   const float cs = col[g * 16 + c];

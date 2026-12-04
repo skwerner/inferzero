@@ -1091,3 +1091,137 @@ __kernel void moe_rg(__global const uchar* raw, int N, int K, __global const uin
 }
 #endif  // RG_SG8
 #endif  // MOE_RG
+
+#ifdef W8_RG
+#if QT != Q4_K && QT != Q5_K
+#error "W8_RG: Q4_K and Q5_K only"
+#endif
+#define W8_RG_UBYTE(u, k) (int)(((u) >> (8 * (k))) & 0xFFu)
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void w8_rg(__global const uchar* raw, int N, int K, __global const uint* tabs,
+                    __global const char* restrict aq, __global const float* restrict asc,
+                    __global float* restrict C, int M, int ldc, int c_off, int accumulate,
+                    int s_begin, int s_end) {
+  const int lane = get_sub_group_local_id();
+  const int g = get_group_id(0), m0 = 16 * get_group_id(1), n = g * 16 + lane;
+  if (n >= N) return;
+  const int nsb = K / 256;
+  __global const uchar* wrow = raw + (size_t)n * nsb * BBP;
+  float res[16];
+#pragma unroll
+  for (int t = 0; t < 16; ++t) res[t] = 0.0f;
+  for (int s = s_begin; s < s_end; ++s) {
+    uint sbu[BBP / 4];
+    {
+      __global const uint* src = (__global const uint*)(wrow + (size_t)s * BBP);
+#pragma unroll
+      for (int i = 0; i < BBP / 8; ++i) {
+        const uint2 v = vload2(i, src);
+        sbu[2 * i] = v.x;
+        sbu[2 * i + 1] = v.y;
+      }
+    }
+    const uchar* p = (const uchar*)sbu;
+    uint wqb[64];
+    float fs[16], fm[16], am[16], D = 0.0f;
+#pragma unroll
+    for (int ib = 0; ib < 8; ++ib) {
+      int sc0, sc1, mn0, mn1;
+      float d, dmin;
+      decode32(p, ib, tabs, tabs, wqb + 8 * ib, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+      fs[2 * ib] = d * sc0;
+      fs[2 * ib + 1] = d * sc1;
+      fm[2 * ib] = dmin * mn0;
+      fm[2 * ib + 1] = dmin * mn1;
+    }
+#pragma unroll
+    for (int h = 0; h < 16; ++h) {
+      am[h] = fmax(fabs(fm[h]), fabs(fs[h] * (QT == Q5_K ? 31.0f : 15.0f) - fm[h]));
+      D = fmax(D, am[h]);
+    }
+    D /= 127.0f * 127.0f;
+    uint scw[4] = {0, 0, 0, 0};
+    float step[16];
+#pragma unroll
+    for (int h = 0; h < 16; ++h) {
+      const int sq = D > 0.0f ? clamp((int)ceil(am[h] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+      scw[h / 4] |= (uint)sq << (8 * (h % 4));
+      step[h] = D * sq;
+    }
+#pragma unroll
+    for (int ib = 0; ib < 8; ++ib) {
+#pragma unroll
+      for (int k = 0; k < 8; ++k) {
+        const int h = 2 * ib + k / 4;
+        const float inv = step[h] > 0.0f ? 1.0f / step[h] : 0.0f;
+        uint o = 0;
+#pragma unroll
+        for (int b = 0; b < 4; ++b) {
+          const float v = fs[h] * (float)((wqb[8 * ib + k] >> (8 * b)) & 0xFFu) - fm[h];
+          o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+        }
+        wqb[8 * ib + k] = o;
+      }
+    }
+#ifdef ACT32
+    float tq[16];
+#pragma unroll
+    for (int t = 0; t < 16; ++t) tq[t] = 0.0f;
+#endif
+    int isum[16];
+#pragma unroll
+    for (int t = 0; t < 16; ++t) isum[t] = 0;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      const int sc0 = W8_RG_UBYTE(scw[j], 0), sc1 = W8_RG_UBYTE(scw[j], 1);
+      const int sc2 = W8_RG_UBYTE(scw[j], 2), sc3 = W8_RG_UBYTE(scw[j], 3);
+#ifdef ACT32
+      const float avl = as_float(intel_sub_group_block_read((__global const uint*)(asc + ((size_t)(s * 8 + 2 * j) * M + m0))));
+      const float avh = as_float(intel_sub_group_block_read((__global const uint*)(asc + ((size_t)(s * 8 + 2 * j + 1) * M + m0))));
+#endif
+#pragma unroll
+      for (int t = 0; t < 16; ++t) {
+        const uint aw = intel_sub_group_block_read((__global const uint*)(aq + (size_t)t * K + s * 256 + j * 64));
+        int c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+#pragma unroll
+        for (int w = 0; w < 4; ++w) {
+          const uint a0 = intel_sub_group_shuffle(aw, w), a1 = intel_sub_group_shuffle(aw, w + 4);
+          const uint a2 = intel_sub_group_shuffle(aw, w + 8), a3 = intel_sub_group_shuffle(aw, w + 12);
+          c0 += dot_4x8packed_ss_int(a0, wqb[8 * (2 * j) + w]);
+          c1 += dot_4x8packed_ss_int(a1, wqb[8 * (2 * j) + w + 4]);
+          c2 += dot_4x8packed_ss_int(a2, wqb[8 * (2 * j + 1) + w]);
+          c3 += dot_4x8packed_ss_int(a3, wqb[8 * (2 * j + 1) + w + 4]);
+        }
+        const int plo = c0 * (short)sc0 + c1 * (short)sc1;
+        const int phi = c2 * (short)sc2 + c3 * (short)sc3;
+#ifdef ACT32
+        tq[t] = fma(intel_sub_group_shuffle(avl, t), (float)plo,
+                    fma(intel_sub_group_shuffle(avh, t), (float)phi, tq[t]));
+#else
+        isum[t] += plo + phi;
+#endif
+      }
+    }
+#pragma unroll
+    for (int t = 0; t < 16; ++t) {
+#ifdef ACT32
+      res[t] = fma(D, tq[t], res[t]);
+#else
+      const float av = as_float(intel_sub_group_block_read((__global const uint*)(asc + (size_t)s * M + m0)));
+      res[t] = fma(intel_sub_group_shuffle(av, t) * D, (float)isum[t], res[t]);
+#endif
+    }
+  }
+#pragma unroll
+  for (int t = 0; t < 16; ++t) {
+    __global uint* cp = (__global uint*)(C + c_off + (size_t)(m0 + t) * ldc + g * 16);
+    float v = res[t];
+    if (accumulate == 1) v += as_float(intel_sub_group_block_read(cp));
+    else if (accumulate == 2) {
+      const float gate = as_float(intel_sub_group_block_read(cp));
+      v *= gate / (1.0f + exp(-gate));
+    }
+    intel_sub_group_block_write(cp, as_uint(v));
+  }
+}
+#endif
