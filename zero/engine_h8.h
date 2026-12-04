@@ -157,7 +157,9 @@
   }
   cl_kernel h8r_kernel(int hb, int src, const char* name, const std::string& extra = std::string()) {
     static const bool d = getenv("ARC_H8_D") && atoi(getenv("ARC_H8_D")) != 0;
-    return kernel("h8", h8_grf() + (d ? "-DH8_D " : "") + "-DHB=" + std::to_string(hb) +
+    static const int xr = getenv("ARC_H8_ROT_XOR") ? atoi(getenv("ARC_H8_ROT_XOR")) : -1;
+    const bool rot_xor = xr >= 0 ? xr != 0 : (!zrt::integrated() && cl_.sg8);
+    return kernel("h8", h8_grf() + (d ? "-DH8_D " : "") + (rot_xor ? "-DROT_LANES_XOR " : "") + "-DHB=" + std::to_string(hb) +
                             (src ? " -DSRC=" + std::to_string(src) : std::string()) + extra, name);
   }
   // H8R: a weight's column scales (N floats), computed once from its decoded form, then the weight rotated in place

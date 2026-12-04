@@ -65,12 +65,22 @@ inline void rot_lanes(float* v) {
     }
 #else
 #pragma unroll
-  for (uint h = 1; h < 16; h <<= 1)
+  for (uint h = 1; h < 16; h <<= 1) {
+#ifdef ROT_LANES_XOR
+    const uint sm = (l & h) ? 0x80000000u : 0u;
+#pragma unroll
+    for (uint j = 0; j < ROT_NV; ++j) {
+      const float o = intel_sub_group_shuffle_xor(v[j], h);
+      v[j] = as_float(as_uint(v[j]) ^ sm) + o;
+    }
+#else
 #pragma unroll
     for (uint j = 0; j < ROT_NV; ++j) {
       const float o = intel_sub_group_shuffle_xor(v[j], h);
       v[j] = (l & h) ? (o - v[j]) : (v[j] + o);
     }
+#endif
+  }
 #endif
 }
 
