@@ -332,8 +332,9 @@
         // (4 x 8 on discrete 8-lane cards, Alchemist, with the split barrier since 2026-11-23: skipzx-lab's A770, the
         //  27B 4K 1,594 -> 1,701 with the split on the per-GEMM shapes, 1,710 with every GEMM at 4 x 8 (gdn_recur and
         //  attention back to 343 / 133.5 ms); Windows confirmed (hansong80: 1,653 -> 1,760 against SPLIT=0). ARC_GEMM_XW_SLM_WG=4,4 and
-        //  ARC_GEMM_XW_SLM_WG_GU=4,8 give the shapes of before; ARC_GEMM_XW_SPLIT=0 gives them too)
-        b.y = 8;
+        //  ARC_GEMM_XW_SLM_WG_GU=4,8 give the shapes of before; ARC_GEMM_XW_SPLIT=0 gives them too. An A750 / A580
+        //  uses 4 x 4; ARC_GEMM_XW_SLM_WG=4,8 restores the A770's shape)
+        b.y = xe2_small_alchemist() ? 4 : 8;
       } else if (zrt::integrated() && p140_big_env() && !getenv("ARC_GEMM_XW_SLM_TILE") && !getenv("ARC_GEMM_XW_SLM_CPS")) {
         // (the 140T preset with ARC_140T_BIG, its default since 2026-11-30: 4 x 8 sub-groups, PascalSoftwares' phase X
         //  best, #5. Per GPU kind, not per engine: an 8-lane iGPU that takes the big tile without the preset (only with
