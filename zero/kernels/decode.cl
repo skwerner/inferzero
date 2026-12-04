@@ -1044,6 +1044,57 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
   const int lane = lid % 16, s = lid / 16, n = n0 + lane, g = n / GL;
   const uchar* p = (const uchar*)(sl + (lane * nsb + s) * (BBP / 4));
   __global uint* hd = wh + ((size_t)g * nsb + s) * HSTR * GL;
+#ifdef SL_REQUANT
+  uint wv[8][8];
+  float fs[16], fm[16], am[16];
+  float D = 0.0f;
+  for (int ib = 0; ib < 8; ++ib) {
+    int sc0, sc1, mn0, mn1;
+    float d, dmin;
+    decode32(IQ3_AT(p, s, ib), grid, aux, wv[ib], &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+    fs[2 * ib] = d * sc0; fs[2 * ib + 1] = d * sc1;
+    fm[2 * ib] = dmin * mn0; fm[2 * ib + 1] = dmin * mn1;
+  }
+#if QT == Q4_K
+  const float qmax = 15.0f;
+#elif QT == Q5_K
+  const float qmax = 31.0f;
+#else
+  const float qmax = 3.0f;
+#endif
+  for (int h = 0; h < 16; ++h) {
+    am[h] = fmax(fabs(fm[h]), fabs(fs[h] * qmax - fm[h]));
+    D = fmax(D, am[h]);
+  }
+  D /= 127.0f * 127.0f;
+  uint scw[4] = {0, 0, 0, 0};
+  for (int ib = 0; ib < 8; ++ib) {
+    float step[2];
+    for (int hh = 0; hh < 2; ++hh) {
+      const int h = 2 * ib + hh;
+      const int sq = D > 0.0f ? clamp((int)ceil(am[h] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+      scw[h / 4] |= (uint)sq << (8 * (h % 4));
+      step[hh] = D * sq;
+    }
+    __global uint* dst = wq + (((size_t)g * nsb + s) * 4 + ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+    for (int k = 0; k < 8; ++k) {
+      const int h = 2 * ib + k / 4;
+      const float inv = step[k / 4] > 0.0f ? 1.0f / step[k / 4] : 0.0f;
+      uint o = 0;
+      for (int b = 0; b < 4; ++b) {
+        const float v = fs[h] * (float)((wv[ib][k] >> (8 * b)) & 0xFF) - fm[h];
+        o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+      }
+      dst[k * GL] = o;
+    }
+  }
+  hd[0 * GL + lane] = as_uint(D);
+  hd[1 * GL + lane] = 0u;
+  for (int f = 0; f < 4; ++f) {
+    hd[(2 + f) * GL + lane] = scw[f];
+    hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
   uint scw[4] = {0, 0, 0, 0};
   float d0 = 0.0f;
   for (int ib = 0; ib < 8; ++ib) {
@@ -1074,6 +1125,7 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
     hd[(2 + f) * GL + lane] = scw[f];
     hd[(6 + f) * GL + lane] = 0u;
   }
+#endif
 #endif
 }
 #endif
