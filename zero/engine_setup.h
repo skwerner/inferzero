@@ -550,6 +550,12 @@
   cl_kernel gemm_kernel(int qtype, bool act32, int xmx = -1, int cg = 1, int tm = 0, int g128 = -1) {
     const int tmv = tm ? tm : gemm_tm();
     const std::string grf = g128 < 0 ? xe2_gemm_grf() : g128 ? std::string() : std::string("-cl-intel-256-GRF-per-thread ");
+    static const int tp = getenv("ARC_GEMM_TP") ? std::clamp(atoi(getenv("ARC_GEMM_TP")), 1, 16) : 0;
+    static const int tp_even = getenv("ARC_GEMM_TP_EVEN") ? std::clamp(atoi(getenv("ARC_GEMM_TP_EVEN")), 1, 16) : tp;
+    const int use_tp = (qtype & 1) ? tp : tp_even;
+    const std::string tpd = (use_tp && qtype >= 100 && qtype < 110 && tmv % use_tp == 0)
+                                ? " -DTP=" + std::to_string(use_tp)
+                                : std::string();
     // (a GPU with 8-lane sub-groups, Arrow Lake H: its DPAS needs a kernel of its own, for the W8 and H8 layouts; the
     //  native types stay on DP4a there. ARC_XMX_TRY=2 / 3: the same kernel with DP4a for DPAS, right and wrong)
     if (cl_.sg8) {
@@ -563,7 +569,7 @@
       xmx = 0;
     }
     return kernel("gemm", grf + "-DQTYPE=" + std::to_string(qtype) + (act32 ? " -DACT32" : "") +
-                              (tmv != 16 ? " -DTM=" + std::to_string(tmv) : std::string()) +
+                              (tmv != 16 ? " -DTM=" + std::to_string(tmv) : std::string()) + tpd +
                               xe2_cg_defs(cg) + gemm_extra() +
                               ((xmx < 0 ? xmx_ : xmx != 0) ? xmx_defs() + xe2_x2d() + xe2_wpf() : std::string()),
                   "gemm");
