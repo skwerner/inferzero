@@ -2,6 +2,13 @@
 
 ## 2026-12-04 (unreleased)
 
+- **The A750 prompt defaults are A750-only; no A750 speed change.** The 256-register `gdn_conv`, staged Q4_K / Q5_K
+  decode, fused H8 decode, the H8 rotation's XOR, the fused raw decode + GEMM, `GDN_FUSE2`, the 4 x 4 big tile and
+  the 2-row WGY cap now switch on for PCI 0x56A1 / 0x56A5 only. The A770, A580 and other unmeasured Alchemist cards
+  keep their previous paths until their owners measure them; each switch still opts in by name. `ARC_W8_SLREQ` no
+  longer takes Q2_K at its default (the staged kernel is Q4_K / Q5_K only), and `ARC_W8_RG` now reports its bytes
+  to `--prof`. On the A750 the measured paths and numbers are unchanged.
+
 - **Qwen4-35B-A3B's vision and its separate MTP head, checked as references (step 0, part 2).** Neither is
   offered to users yet: the model stays unsupported until its shared-layer version.
   - Images: unsloth's BF16 vision file works. On a test picture our answer matches the f32 reference (KL 0.0009, the
@@ -811,12 +818,12 @@
   GEMMs fell 60.65 / 61.11 -> 60.39 / 60.42 ms; the 4B was unchanged to slightly slower, so neither switch is on by
   default. Neither changes the work-group count or occupancy. [before-after](docs/before-after.md).
 
-## 2026-11-28 (unreleased: in the next release): fewer token rows per dense prompt GEMM work-group on small Alchemist cards
+## 2026-11-28 (unreleased: in the next release): fewer token rows per dense prompt GEMM work-group on the A750
 
-- **A750 / A580** cap dense prompt GEMM work-groups at 2 token rows instead of 8. Against the old cap on an A750 the
+- **A750** caps dense prompt GEMM work-groups at 2 token rows instead of 8. Against the old cap on an A750 the
   Qwen3.6 35B-A3B's dense GEMMs fell 63.88 / 63.21 / 63.23 -> 61.92 / 62.06 / 61.42 ms in three alternating rounds,
-  and the Qwen3.5 4B's warm pp512 run 2 fell 159.7 / 158.7 / 159.8 -> 157.9 / 155.4 / 155.3 ms. The A770, B-series
-  cards and iGPUs keep 8; `ARC_GEMM_WGY=8` restores it anywhere. Logits are byte for byte the same on both models.
+  and the Qwen3.5 4B's warm pp512 run 2 fell 159.7 / 158.7 / 159.8 -> 157.9 / 155.4 / 155.3 ms. The A770 / A580, B-series
+  cards and iGPUs keep 8 until measured; `ARC_GEMM_WGY=8` restores it anywhere. Logits are byte for byte the same on both models.
   [before-after](docs/before-after.md).
 
 ## 2026-11-28 (unreleased): the RAM tier no longer runs a split model out of memory (PR #100)
@@ -951,29 +958,29 @@
 
 ## 2026-11-27 (unreleased: in the next release): Arc A750 prompt kernels
 
-- **A750 / A770 / A580** decode and rotate requantized Q4_K / Q5_K H8 prompt weights in one launch. Against
+- **A750** decodes and rotates requantized Q4_K / Q5_K H8 prompt weights in one launch. Against
   `origin/main` on an A750 the 512-token prompt's GPU time fell 173.8 -> 136.2 ms, the warm pp512 medians 172.8 ->
   141.3 and 201.9 -> 161.3 ms (2,963 -> 3,625 and 2,536 -> 3,174 tok/s), and generation was within noise. The logits
-  of a 1,145-token prompt plus 8 tokens are byte for byte the same. Other GPUs keep the two-pass form; `ARC_H8_FUSE=1`
-  restores it anywhere and `ARC_H8_FUSE=0` turns it off. Non-H8 64-row prompt chunks also fuse the raw decode into the
-  GEMM on these cards (`ARC_W8_RG=0` restores the two kernels), with bit-identical logits.
+  of a 1,145-token prompt plus 8 tokens are byte for byte the same. Other GPUs keep the two-pass form until measured; `ARC_H8_FUSE=1`
+  opts in anywhere and `ARC_H8_FUSE=0` turns it off. Non-H8 64-row prompt chunks also fuse the raw decode into the
+  GEMM on the A750 (`ARC_W8_RG=0` restores the two kernels; opt-in elsewhere), with bit-identical logits.
   [before-after](docs/before-after.md).
-- **A750 / A770 / A580** decode requantized Q5_K weights with the staged-row kernel already used for Q4_K. On an A750
+- **A750** decodes requantized Q5_K weights with the staged-row kernel already used for Q4_K. On an A750
   the 512-token prompt's `decode_w8` time fell 45.19 -> 42.69 ms and the GPU time 165.3 -> 162.4 ms; the logits are byte
-  for byte the same. Q2_K and other GPUs keep the old path. `ARC_W8_SLREQ=0` restores it anywhere, `=2` keeps the
-  staged path to Q4_K only. [before-after](docs/before-after.md).
-- **A750 / A770 / A580** keep the H8 decoder's work-group addresses behind the first barrier: the compiler no longer
+  for byte the same. Q2_K and other GPUs keep the old path until measured. `ARC_W8_SLREQ=0` restores it anywhere,
+  `=2` keeps the staged path to Q4_K only. [before-after](docs/before-after.md).
+- **A750** keeps the H8 decoder's work-group addresses behind the first barrier: the compiler no longer
   spills 576 / 608 bytes per thread there (`ARC_ZE_KPROPS` now reports 0 bytes spilled, 64 bytes private). On an A750
   `h8_decode` fell 40.16 -> 39.74 ms in three warm rounds and the prompt's GPU time 136.5 -> 135.9 ms; generation was
   within noise. The logits of a 1,145-token prompt plus 8 tokens are byte for byte the same.
   [before-after](docs/before-after.md).
-- **A750 / A580** sweep the DeltaNet recurrence in one pass a token by default, as an opt-in already did: on the A750
+- **A750** sweeps the DeltaNet recurrence in one pass a token by default, as an opt-in already did: on the A750
   `gdn_recur` fell 19.94 -> 19.29 ms and the prompt's GPU time 135.7 -> 135.2 ms; generation was within noise. The
-  A770 (more threads), B-series cards and iGPUs keep the old path. `ARC_GDN_FUSE2=0` restores it anywhere. The logits
+  A770 / A580 (more threads or unmeasured), B-series cards and iGPUs keep the old path. `ARC_GDN_FUSE2=0` restores it anywhere. The logits
   of a 1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
-- **A750 / A580** use the big prompt GEMM's 4 x 4 sub-group shape instead of the A770's 4 x 8: on the A750 `gemm_down`
-  fell 12.81 -> 12.08 ms and the prompt's GPU time 135.1 -> 133.9 ms; generation was within noise. The A770, B-series
-  cards and iGPUs keep their shapes. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. The logits of a
+- **A750** uses the big prompt GEMM's 4 x 4 sub-group shape instead of the A770's 4 x 8: on the A750 `gemm_down`
+  fell 12.81 -> 12.08 ms and the prompt's GPU time 135.1 -> 133.9 ms; generation was within noise. The A770 / A580, B-series
+  cards and iGPUs keep their shapes until measured. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. The logits of a
   1,145-token prompt plus 8 tokens are byte for byte the same. [before-after](docs/before-after.md).
 
 ## 2026-11-27 (unreleased): the golden test set of the shared GEMM layer
@@ -1152,20 +1159,20 @@
 
 ## 2026-11-26 (unreleased: in the next release): Arc A750 prompt kernels
 
-- **A750 / A770 / A580** build the DeltaNet convolution kernel with 256 registers by default: its 128-register form
+- **A750** builds the DeltaNet convolution kernel with 256 registers by default: its 128-register form
   spilled 1,728 B per thread (1,536 with `-DCONV_UPD`) on driver 26.40. On an A750 the kernel's 512-token prompt time
   fell 3.70 -> 2.78 ms and the spill warning went away; the generated logits are byte for byte the same. Generation
   and the whole prompt move under 1 % (within noise). Other GPUs keep the old build; `ARC_CONV_GRF=128` restores it
-  anywhere. [before-after](docs/before-after.md).
-- **A750 / A770 / A580** decode requantized Q4_K weights with the staged-row kernel: whole rows of superblocks are
+  anywhere and `ARC_CONV_GRF=256` opts in. [before-after](docs/before-after.md).
+- **A750** decodes requantized Q4_K weights with the staged-row kernel: whole rows of superblocks are
   loaded cooperatively into local memory before the unchanged requant arithmetic runs on them. On an A750 the 512-token
   prompt's `decode_w8` time fell 58.06 -> 45.34 ms and the GPU time 179.0 -> 166.0 ms, the logits byte for byte the
-  same. Generation after the prompt was unchanged within noise; other GPUs keep the per-superblock kernel and
+  same. Generation after the prompt was unchanged within noise; other GPUs keep the per-superblock kernel until measured and
   `ARC_W8_SLREQ=0` restores it anywhere. [before-after](docs/before-after.md).
-- **A750 / A770 / A580** flip the H8 rotation's own value by its sign bit instead of a select: the compiler keeps the
+- **A750** flips the H8 rotation's own value by its sign bit instead of a select: the compiler keeps the
   values in registers (8 -> 0 scratch messages in `h8r_weights`, 1,423 -> 1,676 instructions). On an A750 the kernel's
   512-token prompt time fell 21.58 -> 20.90 ms and `h8_act` 2.99 -> 2.88 ms; the logits are byte for byte the same and
-  the whole prompt moved under 1 % (within noise). Other GPUs keep the old rotation; `ARC_H8_ROT_XOR=0` restores it
+  the whole prompt moved under 1 % (within noise). Other GPUs keep the old rotation until measured; `ARC_H8_ROT_XOR=0` restores it
   anywhere. [before-after](docs/before-after.md).
 
 ## 2026-11-26 (2026.11.27.01): drafting verification keeps its old path for weights decoded per chunk on Xe-LPG

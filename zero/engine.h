@@ -1603,8 +1603,8 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
       return;
     }
     static const int slr_env = getenv("ARC_W8_SLREQ") ? atoi(getenv("ARC_W8_SLREQ")) : -1;
-    const int slr = slr_env >= 0 ? slr_env : (!zrt::integrated() && cl_.sg8 ? 1 : 0);
-    const bool sl_req = slr > 0 && w8_requant(type) && (slr < 2 || type == GGML_Q4_K) && !mins && nsb <= 16 &&
+    const int slr = slr_env >= 0 ? slr_env : (zrt::arc_a750() ? 1 : 0);
+    const bool sl_req = slr > 0 && (type == GGML_Q4_K || (slr != 2 && type == GGML_Q5_K)) && !mins && nsb <= 16 &&
                         N % 16 == 0;
     if (sl_req && 16 * nsb * raw_padded_sb_bytes(type) <= 32768) {
       cl_kernel k = kernel("decode", "-DQT=" + std::to_string(type) + " -DSL_NSB=" + std::to_string(nsb) +
@@ -2060,7 +2060,7 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
     static const int sk_sb = getenv("ARC_GEMM_SPLIT") ? std::clamp(atoi(getenv("ARC_GEMM_SPLIT")), 0, 4096) : 17;
     const int nsb = K / 256, splits = a != 2 && K > 8192 && sk_sb > 0 ? (nsb + sk_sb - 1) / sk_sb : 1;
     static const int w8rg_env = getenv("ARC_W8_RG") ? atoi(getenv("ARC_W8_RG")) : -1;
-    const bool w8rg = (w8rg_env == 1 || (w8rg_env < 0 && !zrt::integrated() && cl_.sg8)) && !w.wq && Mp > 8 &&
+    const bool w8rg = (w8rg_env == 1 || (w8rg_env < 0 && zrt::arc_a750())) && !w.wq && Mp > 8 &&
                       (w.type == GGML_Q4_K || w.type == GGML_Q5_K) && !w.w8_mins && !x16_ &&
                       Mp % 16 == 0 && N % 16 == 0;
     if (w8rg) {
@@ -2070,6 +2070,10 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
       for (int sp = 0; sp < splits; ++sp) {
         int s0 = nsb * sp / splits, s1 = nsb * (sp + 1) / splits, ac = sp == 0 ? a : 1;
         set_args(rk, 0, w.raw, N, K, tabs_, aq_, asc_, C, M, ldc, c_off, ac, s0, s1);
+        const uint64_t kp = (uint64_t)(s1 - s0) * 256;
+        const uint64_t rawb = (uint64_t)(s1 - s0) * N * raw_padded_sb_bytes(w.type);
+        launch_bytes(rawb + (uint64_t)Mp * kp + (uint64_t)Mp * (kp / 32) * 4 + (uint64_t)Mp * N * 4 * (ac ? 2 : 1),
+                     2ull * Mp * N * kp, false);
         run(rn.c_str(), rk, 2, rg, lg);
       }
       return;
@@ -2104,7 +2108,7 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
     // Long reductions are split into ~17-superblock pieces (the activation slab of a token-row group then stays in
     // L3); later pieces accumulate into C. Token rows are swept together per weight slice (rgroup).
     static const int rg_env = getenv("ARC_GEMM_RG") ? std::max(1, atoi(getenv("ARC_GEMM_RG"))) : 4;
-    static const int wgy_max = getenv("ARC_GEMM_WGY") ? atoi(getenv("ARC_GEMM_WGY")) : xe2_small_alchemist() ? 2 : 8;
+    static const int wgy_max = getenv("ARC_GEMM_WGY") ? atoi(getenv("ARC_GEMM_WGY")) : xe2_measured_alchemist() ? 2 : 8;
     const int tm = pt ? 32 : p140_ ? 16 : gemm_tm();
     // (the grid covers whole 16-column groups and tm-token tiles: other shapes would leave rows or columns out)
     if (Mp % tm || N % 16 || K % 256)

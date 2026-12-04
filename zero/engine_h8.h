@@ -158,7 +158,7 @@
   cl_kernel h8r_kernel(int hb, int src, const char* name, const std::string& extra = std::string()) {
     static const bool d = getenv("ARC_H8_D") && atoi(getenv("ARC_H8_D")) != 0;
     static const int xr = getenv("ARC_H8_ROT_XOR") ? atoi(getenv("ARC_H8_ROT_XOR")) : -1;
-    const bool rot_xor = xr >= 0 ? xr != 0 : (!zrt::integrated() && cl_.sg8);
+    const bool rot_xor = xr >= 0 ? xr != 0 : zrt::arc_a750();
     return kernel("h8", h8_grf() + (d ? "-DH8_D " : "") + (rot_xor ? "-DROT_LANES_XOR " : "") + "-DHB=" + std::to_string(hb) +
                             (src ? " -DSRC=" + std::to_string(src) : std::string()) + extra, name);
   }
@@ -194,11 +194,11 @@
   // H8R straight from a staged weight's raw rows (kernels/decode.cl h8r_decode): decode_w8 + h8r_weights in one pass,
   // the W8 copy neither written nor read again (a B60's 27B 4K prompt: decode_w8 189 ms + h8_weights 372 ms). The
   // same values bit for bit; for the types decode_w8 stores without requantizing and with int8 scales, rotation
-  // blocks of 512 / 1024, once the column scales are known. Requantized Q4_K / Q5_K join it on Alchemist cards
+  // blocks of 512 / 1024, once the column scales are known. Requantized Q4_K / Q5_K join it on the A750
   // (ARC_H8_FUSE=2, the default there); ARC_H8_FUSE=1 keeps the old two-pass form, =0 turns the fusion off.
   bool h8_dec_ok(const GpuWeight& w) const {
     static const int fuse_env = getenv("ARC_H8_FUSE") ? atoi(getenv("ARC_H8_FUSE")) : -1;
-    const int fuse = fuse_env >= 0 ? fuse_env : (!zrt::integrated() && cl_.sg8 ? 2 : 1);
+    const int fuse = fuse_env >= 0 ? fuse_env : (zrt::arc_a750() ? 2 : 1);
     const bool on = fuse != 0;
     const bool req_ok = fuse >= 2 && (w.type == GGML_Q4_K || w.type == GGML_Q5_K) && !w.w8_mins;
     const bool old_set = fuse <= 1;

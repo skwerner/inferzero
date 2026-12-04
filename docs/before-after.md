@@ -80,6 +80,18 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-04, the A750 prompt defaults are A750-only; no A750 speed change** (`zero/clrt.h` `arc_a750`,
+  `zero/xe2/engine_xe2.h` `xe2_measured_alchemist`, `zero/engine.h`, `zero/engine_h8.h`, `zero/engine_load.h`).
+  The six defaults measured on an Arc A750 (256-register `gdn_conv`, staged Q4_K / Q5_K decode, fused H8 decode,
+  the H8 rotation's XOR, the fused raw decode + GEMM, `GDN_FUSE2`, the 4 x 4 big tile and the 2-row WGY cap) now
+  switch on for PCI 0x56A1 / 0x56A5 only. The A770, A580 and other unmeasured Alchemist cards keep their previous
+  paths until their owners measure them; every switch still opts in (`ARC_CONV_GRF=256`, `ARC_W8_SLREQ=1`,
+  `ARC_W8_RG=1`, `ARC_H8_FUSE=2`, `ARC_H8_ROT_XOR=1`, `ARC_GDN_FUSE2=1`, `ARC_GEMM_XW_SLM_WG=4,4`,
+  `ARC_GEMM_WGY=2`). `ARC_W8_SLREQ` no longer takes Q2_K even at its default: the staged kernel is Q4_K / Q5_K
+  only, as its row below says. `ARC_W8_RG` now reports its read / write bytes to `--prof`. On the A750 the measured
+  paths and numbers of the rows below are unchanged; the 4B's and 35B's `--dump-logits` against `origin/main`
+  (9897063a) are byte for byte the same (SHA-256 `55fa877f...` / `cc5d7f10...`). Other cards: unmeasured.
+
 - **2026-12-04, Qwen4-35B-A3B step 0 part 2: vision and the MTP sidecar, references only** (`zero/vision_testz.cpp`,
   `tools/ref_forward.cpp` `REF_POS`, `zero/engine_load.h` `adopt_mtp_file`, `src/gguf.h` `adopt`,
   `zero/expert_store.h` `fp_extra`, `tests/launch_budget.txt`; docs/design-qwen4.md). The laptop (125H, driver
@@ -1141,10 +1153,9 @@ That property is what every speed change is held to:
   single-token unroll removes `attn_fa`'s 2,592 bytes with no speed win, TM 8 removes QTYPE 23 MoE gate/up spills with
   no repeatable speed win, and 256 registers for MoE remove its spills but halve occupancy.
 
-- **2026-11-28, fewer token rows per dense prompt GEMM work-group on small Alchemist cards** (`zero/engine.h`
-  `wgy_max`). The old cap of 8 rows made the A750's `gemm_z` and `gemm_ssm_out` slower; it is 2 on cards with 3,584 or
-  fewer hardware threads (the A750 measured, the A580 by its thread count), and stays 8 on the A770, B-series cards and
-  iGPUs. `ARC_GEMM_WGY=8` restores the old cap anywhere. Measured on an Arc A750 with Qwen3.6 35B-A3B
+- **2026-11-28, fewer token rows per dense prompt GEMM work-group on the A750** (`zero/engine.h`
+  `wgy_max`). The old cap of 8 rows made the A750's `gemm_z` and `gemm_ssm_out` slower; it is 2 on the A750
+  (measured), and stays 8 on the A770 / A580, B-series cards and iGPUs until measured. `ARC_GEMM_WGY=8` restores the old cap anywhere. Measured on an Arc A750 with Qwen3.6 35B-A3B
   UD-IQ4_XS, `--bench-pp 512 --n 8 --prof`, three alternating warm rounds with `ARC_GEMM_WGY=8` / unset: the dense
   GEMMs together 63.88 / 63.21 / 63.23 -> 61.92 / 62.06 / 61.42 ms, `gemm_z` 9.44 / 9.38 / 9.32 -> 8.87 / 8.96 /
   8.80 ms and `gemm_ssm_out` 10.39 / 10.37 / 10.41 -> 10.26 / 10.23 / 10.14 ms; the whole GPU total and the wall time
@@ -1317,8 +1328,7 @@ That property is what every speed change is held to:
   h8_dec_ok/h8r_kernel, `zero/kernels/decode.cl` H8RDEC). The requantized types used to run `decode_w8` and
   `h8r_weights` as two passes: their requantization repeated inside H8RDEC differed by about 2 values in a million on
   another card in 2026-11-14. The work-group now decodes all 32-blocks of its superblocks in parallel, derives the W8
-  scales, requantizes in parallel, and rotates in the same launch. On GPUs with 8-lane sub-groups and their own memory
-  (A750 / A770 / A580) this is the default; `ARC_H8_FUSE=1` restores the old two-pass form, `=0` turns H8 off for
+  scales, requantizes in parallel, and rotates in the same launch. On the A750 this is the default; `ARC_H8_FUSE=1` restores the old two-pass form, `=0` turns H8 off for
   these types. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, against `origin/main` (01617e2) after the rebase,
   `--bench-pp 512 --n 8 --prof`, medians of three alternating warm rounds (the cold first run, 286-304 ms, is JIT and
   load bound): pp512 run 1 172.8 -> 141.3 ms (2,963 -> 3,625 tok/s), run 2 201.9 -> 161.3 ms (2,536 -> 3,174 tok/s),
@@ -1326,9 +1336,9 @@ That property is what every speed change is held to:
   `h8_decode` 40.00 + `decode_w8` 2.75 ms, `gdn_conv` 3.72 -> 2.77 ms, `h8_act` 2.96 -> 2.87 ms, tg8 125.5 ->
   124.7 ms (63.75 -> 64.15 tok/s). A 1,145-token text prompt plus 8 generated tokens gives byte-for-byte the same
   logits as `origin/main`; `ARC_H8_FUSE=1` keeps the old two-pass form, also bit-identical. iGPUs and other cards keep
-  that form too.
+  that form too until measured.
 
-- **2026-11-27, fused raw decode + GEMM for non-H8 prompt chunks on Alchemist cards** (`zero/kernels/decode_moe.cl`
+- **2026-11-27, fused raw decode + GEMM for non-H8 prompt chunks on the A750** (`zero/kernels/decode_moe.cl`
   W8_RG, `zero/engine_setup.h` w8_rg_kernel, `zero/engine.h` matmul1). Prompt chunks over 8 rows that do not take H8
   now decode Q4_K / Q5_K straight into the GEMM's dot products, with the same split-K and SwiGLU epilogue, instead of
   writing and reading back a W8 copy. On an Arc A750 this applies to the 64-row chunks after the H8 part of a prompt;
@@ -1350,39 +1360,37 @@ That property is what every speed change is held to:
 - **2026-11-27, the DeltaNet recurrence's one-sweep form on by default on the A750** (`zero/kernels/ops.cl` gdn_recur
   `-DGDN_FUSE2`, `zero/xe2/engine_xe2.h` xe2_gdn_fuse2, `zero/engine_load.h`). Token t's second state sweep and token
   t + 1's first now run in one pass, with 8 sum chains in flight instead of 4; the same arithmetic, bit for bit. It was
-  opt-in; the default is now on Alchemist cards with 3,584 or fewer hardware threads (the A750 measured, the A580 by
-  its thread count), and off on the A770, B-series cards and iGPUs. `ARC_GDN_FUSE2=0` restores the old form anywhere.
+  opt-in; the default is now on the A750 (measured), and off on the A770 / A580, B-series cards and iGPUs until
+  measured. `ARC_GDN_FUSE2=0` restores the old form anywhere.
   Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three warm rounds of the rebuilt
   binary with `ARC_GDN_FUSE2=0` / `1`: `gdn_recur` 19.94 / 19.93 / 19.95 -> 19.27 / 19.31 / 19.29 ms, the prompt's
   GPU time 135.8 / 135.7 / 135.7 -> 135.0 / 135.2 / 135.3 ms, warm pp512 run 2 161.3 / 161.3 / 160.9 -> 160.1 /
   161.0 / 160.4 ms. Generation stayed within noise. A 1,145-token text prompt plus 8 generated tokens gives
   byte-for-byte the same logits as HEAD (`80f5030`).
 
-- **2026-11-27, the big prompt GEMM's 4 x 4 shape on small Alchemist cards** (`zero/clrt.h` alchemist,
-  `zero/xe2/engine_xe2.h` xe2_small_alchemist, `zero/xe2/engine_xw.h` xw_big_cfg). The A770's 4 x 8 sub-group shape
-  costs more on an A750, whose `gemm_down` runs 96 times a prompt step: 4 x 4 is now the default on cards with 3,584 or
-  fewer hardware threads (the A750 measured, the A580 by its thread count); the A770, B-series cards and iGPUs keep
-  their shapes. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. Measured on an Arc A750, Qwen3.5 4B
+- **2026-11-27, the big prompt GEMM's 4 x 4 shape on the A750** (`zero/clrt.h` alchemist,
+  `zero/xe2/engine_xe2.h` xe2_measured_alchemist, `zero/xe2/engine_xw.h` xw_big_cfg). The A770's 4 x 8 sub-group shape
+  costs more on an A750, whose `gemm_down` runs 96 times a prompt step: 4 x 4 is now the default on the A750
+  (measured); the A770 / A580, B-series cards and iGPUs keep their shapes until measured. `ARC_GEMM_XW_SLM_WG=4,8` restores the old shape anywhere. Measured on an Arc A750, Qwen3.5 4B
   UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three warm rounds of the rebuilt binary with `ARC_GEMM_XW_SLM_WG=4,8` /
   unset: `gemm_down` 12.81 / 12.81 / 12.80 -> 12.08 / 12.08 / 12.07 ms, the prompt's GPU time 135.1 / 135.2 / 135.1
   -> 133.7 / 133.9 / 133.9 ms, warm pp512 run 2 159.9 / 160.6 / 160.6 -> 159.1 / 160.0 / 157.3 ms. Generation stayed
   within noise. The start checks reported no fallback. A 1,145-token text prompt plus 8 generated tokens gives
   byte-for-byte the same logits as HEAD (`e345b26`).
 
-- **2026-11-26, `gdn_conv` within 128 registers on Alchemist cards** (`zero/engine_load.h` build_kernels). On GPUs
-  with 8-lane sub-groups and their own memory (A750 / A770 / A580) the DeltaNet convolution now builds with 256
+- **2026-11-26, `gdn_conv` with 256 registers on the A750** (`zero/engine_load.h` build_kernels). On the A750 the DeltaNet convolution now builds with 256
   registers by default: the 128-register form spilled 1,728 B a thread (1,536 with `-DCONV_UPD`) on driver 26.40,
   256 removes it. The laptop's Xe-LPG measured no gain from 256, so it keeps 128; `ARC_CONV_GRF=128` restores the
-  old build anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three runs
+  old build anywhere, and `ARC_CONV_GRF=256` opts in on other cards. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, `--bench-pp 512 --n 8 --prof`, three runs
   (the default just-in-time/H8 path, nothing else on the GPU): pp512 304.3 / 180.8 / 210.5 -> 300.0 / 180.5 /
   207.1 ms (1,682 / 2,832 / 2,432 -> 1,707 / 2,836 / 2,472 tok/s), `gdn_conv` 3.70 -> 2.78 ms over 24 launches,
   the prompt's GPU time 179.5 -> 178.4 ms, tg8 62.40 -> 63.27 tok/s (a single run: within noise). The spill warning
   is gone. `--dump-logits` over the prompt and 8 generated tokens is byte for byte the same, as expected: the
   register file changes no arithmetic. Other kernels and GPUs unchanged.
 
-- **2026-11-26, Q4_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8,
-  `zero/kernels/decode.cl` decode_w8_sl with `-DSL_REQUANT`). On GPUs with 8-lane sub-groups and their own memory
-  (A750 / A770 / A580) the requantized Q4_K types now use the same coalesced, local-memory staging as the min-free
+- **2026-11-26, Q4_K weights decoded by the staged-row kernel on the A750** (`zero/engine.h` decode_w8,
+  `zero/kernels/decode.cl` decode_w8_sl with `-DSL_REQUANT`). On the A750 the requantized Q4_K types now use the same
+  coalesced, local-memory staging as the min-free
   types: one work-item stages a whole row's superblocks instead of loading each superblock on its own, then runs the
   unchanged requant arithmetic on the staged bytes. The laptop's Xe-LPG keeps the old per-superblock kernel;
   `ARC_W8_SLREQ=0` restores it anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, same binary with the switch
@@ -1394,8 +1402,8 @@ That property is what every speed change is held to:
   values or the arithmetic. Other types and GPUs unchanged.
 
 - **2026-11-26, Q5_K weights decoded by the staged-row kernel on Alchemist cards** (`zero/engine.h` decode_w8). The
-  staged row decoder now covers the requantized Q5_K types as well as Q4_K; Q2_K keeps the old path, and so does every
-  GPU without 8-lane sub-groups and its own memory. `ARC_W8_SLREQ=0` turns the staged path off anywhere,
+  staged row decoder now covers the requantized Q5_K types as well as Q4_K by default on the A750; Q2_K keeps the old
+  path, and so do other GPUs until measured. `ARC_W8_SLREQ=0` turns the staged path off anywhere,
   `ARC_W8_SLREQ=2` keeps it to Q4_K only. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, the same binary with
   `ARC_W8_SLREQ=2` and the default, `--bench-pp 512 --n 8 --prof`, three runs: pp512 284.8 / 164.4 / 194.1 ->
   279.9 / 166.4 / 190.0 ms (1,798 / 3,115 / 2,637 -> 1,829 / 3,077 / 2,695 tok/s), `decode_w8` 45.19 -> 42.69 ms
@@ -1406,8 +1414,7 @@ That property is what every speed change is held to:
 - **2026-11-26, no `h8_weights` spill on Alchemist cards** (`zero/kernels/rot.cl` rot_lanes,
   `zero/engine_h8.h` h8r_kernel). The lane stage of the H8 rotation flipped its own value with a select, which made
   ocloc 26.40 keep 8 scratch messages in `h8r_weights` on an A750. Flipping the value's sign bit with an XOR is the
-  same float and lets the compiler keep it in registers: 8 -> 0 scratch messages, 1,423 -> 1,676 instructions. On GPUs
-  with 8-lane sub-groups and their own memory (A750 / A770 / A580) this is now the default; the laptop keeps the
+  same float and lets the compiler keep it in registers: 8 -> 0 scratch messages, 1,423 -> 1,676 instructions. On the A750 this is now the default; the laptop keeps the
   select, `ARC_H8_ROT_XOR=0` restores it anywhere. Measured on an Arc A750, Qwen3.5 4B UD-Q4_K_XL, the same binary with
   the switch off and on, `--bench-pp 512 --n 8 --prof`, three runs: pp512 290.6 / 164.8 / 194.5 -> 287.4 / 164.2 /
   193.7 ms (1,762 / 3,107 / 2,633 -> 1,782 / 3,117 / 2,643 tok/s), `h8_weights` 21.58 -> 20.90 ms over 143 launches,

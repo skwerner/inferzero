@@ -107,6 +107,8 @@ ARC_GEMM_RG	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_SHARED	the prompt GEMMs	yes	test	retire at Phase 4 (the shared layer's gate, design 6.0a point 2)
 ARC_GEMM_SPLIT	the prompt GEMMs	yes	sweep,kind,userdoc	catalog + tuner
 ARC_GEMM_TM	the prompt GEMMs	yes	sweep,kind	catalog + tuner
+ARC_GEMM_TP	the prompt GEMMs	yes	kind	catalog + tuner
+ARC_GEMM_TP_EVEN	the prompt GEMMs	yes	kind	catalog + tuner
 ARC_GEMM_WGY	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_WPF	the prompt GEMMs	yes	sweep,kind	catalog + tuner
 ARC_GEMM_XW	the wide-tile XMX GEMM and the GPU kind	yes	kind	catalog + tuner
@@ -182,6 +184,7 @@ ARC_H8_NORM	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind,userdoc,test	catalog +
 ARC_H8_OUT	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_Q2	H8 (rotated int8 prompt GEMMs)	yes	user,kind,test	stays: a user option
 ARC_H8_REUSE	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind,test	catalog + tuner
+ARC_H8_ROT_XOR	H8 (rotated int8 prompt GEMMs)	yes	docs	decide in Phase 1
 ARC_H8_SB	H8 (rotated int8 prompt GEMMs)	yes	kind	catalog + tuner
 ARC_H8_SWI	H8 (rotated int8 prompt GEMMs)	yes	sweep,kind,test	catalog + tuner
 ARC_H8N_FORM	H8 (rotated int8 prompt GEMMs)	yes	docs	decide in Phase 1
@@ -348,6 +351,8 @@ ARC_VWGY	the prompt GEMMs	yes	docs	retire
 ARC_W8_MINS	the prompt GEMMs	yes	docs	registry row
 ARC_W8_PARTIAL_GB	the prompt GEMMs	yes	sweep,kind	registry row
 ARC_W8_RESIDENT	the prompt GEMMs	yes	kind	registry row
+ARC_W8_RG	the prompt GEMMs	yes	docs	decide in Phase 1
+ARC_W8_SLREQ	the prompt GEMMs	no	docs	registry row
 ARC_WAIT_STATS	the failsafe	no	kind,userdoc	stays: a documented diagnostic
 ARC_WH_ARSG	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
 ARC_WH_FT	the encoders (vision, audio, speech)	yes	docs	catalog + tuner
