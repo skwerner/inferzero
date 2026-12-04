@@ -447,6 +447,11 @@
     static const int e = getenv("ARC_GDN_L1PF") ? std::clamp(atoi(getenv("ARC_GDN_L1PF")), 0, 64) : -1;
     return e >= 0 ? e : (zrt::integrated() ? 0 : 2);
   }
+  bool xe2_gdn_fuse2() const {
+    static const int e = getenv("ARC_GDN_FUSE2") ? (atoi(getenv("ARC_GDN_FUSE2")) != 0 ? 1 : 0) : -1;
+    return e >= 0 ? e == 1
+                  : (cl_.xmx && cl_.sg8 && !zrt::integrated() && zrt::hw_threads() > 0 && zrt::hw_threads() <= 3584);
+  }
   bool xe2_xall() const {
     static const int e = getenv("ARC_XALL") ? (atoi(getenv("ARC_XALL")) != 0 ? 1 : 0) : -1;
     return e < 0 ? true : e == 1;  // (every GPU since 2026-12-03; before it, discrete cards only)
