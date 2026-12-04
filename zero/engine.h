@@ -1603,9 +1603,10 @@ __kernel void probe(__global const int* x, int iters, __global int* out) {
       return;
     }
     static const int slr_env = getenv("ARC_W8_SLREQ") ? atoi(getenv("ARC_W8_SLREQ")) : -1;
-    const bool sl_req = slr_env >= 0 ? slr_env != 0 : (!zrt::integrated() && cl_.sg8 && type == GGML_Q4_K);
-    if (sl_req && w8_requant(type) && !mins && nsb <= 16 && N % 16 == 0 &&
-        16 * nsb * raw_padded_sb_bytes(type) <= 32768) {
+    const int slr = slr_env >= 0 ? slr_env : (!zrt::integrated() && cl_.sg8 ? 1 : 0);
+    const bool sl_req = slr > 0 && w8_requant(type) && (slr < 2 || type == GGML_Q4_K) && !mins && nsb <= 16 &&
+                        N % 16 == 0;
+    if (sl_req && 16 * nsb * raw_padded_sb_bytes(type) <= 32768) {
       cl_kernel k = kernel("decode", "-DQT=" + std::to_string(type) + " -DSL_NSB=" + std::to_string(nsb) +
                                          " -DSL_REQUANT",
                            "decode_w8_sl");
